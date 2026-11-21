@@ -1,6 +1,23 @@
+import { createHash } from "node:crypto";
+import type { Request } from "express";
 import rateLimit from "express-rate-limit";
 import { TooManyRequestsError } from "../utils/errors.js";
 import { config } from "../config/env.js";
+
+/**
+ * Key authenticated traffic by the bearer token rather than the client IP.
+ * A single public/NAT address (a bank branch, a mobile carrier) can carry many
+ * Deaf-user devices; an IP-keyed limit would reject all of them at once. The
+ * token is hashed so raw credentials never become limiter keys.
+ */
+function apiKeyGenerator(req: Request): string {
+  const header = req.headers.authorization;
+  if (header?.startsWith("Bearer ")) {
+    const digest = createHash("sha256").update(header.slice(7)).digest("hex");
+    return `token:${digest.slice(0, 32)}`;
+  }
+  return `ip:${req.ip ?? "unknown"}`;
+}
 
 /**
  * Strict limiter for authentication endpoints (login + 2FA verify).
@@ -21,9 +38,14 @@ export const authLimiter = rateLimit({
 /** General limiter for the rest of the API. */
 export const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 300,
-  standardHeaders: true,
+  // Per authenticated device, not per public IP. 300 was low enough that one
+  // chat session with animation/pose requests could lock a user out for 15
+  // minutes. Test traffic is not limited.
+  max: 3000,
+  standardHeaders: "draft-7",
   legacyHeaders: false,
+  keyGenerator: apiKeyGenerator,
+  skip: () => config.env === "test",
   handler: (req, res) => {
     const resetTime = (
       req as typeof req & { rateLimit?: { resetTime?: Date } }
@@ -32,11 +54,13 @@ export const apiLimiter = rateLimit({
       ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000))
       : Math.ceil(15 * 60);
     res.setHeader("Retry-After", String(retryAfterSeconds));
+    res.setHeader("X-Signova-RateLimit-Source", "api");
     res.status(429).json({
       error: {
         code: "RATE_LIMITED",
         message: "Too many requests. Please try again shortly.",
       },
+      source: "api",
       retryAfterMs: retryAfterSeconds * 1000,
     });
   },

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "../../../shared/constants/web-theme.css";
 import "../../../shared/app-shell/src/app-shell.css";
 import "./styles/staff.css";
+import "./styles/tokens.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")!).render(

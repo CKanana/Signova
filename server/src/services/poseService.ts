@@ -20,9 +20,20 @@ const MAX_ATTEMPTS = 2;
  * Retry-After value; return 429/503 so the client can retry later instead. */
 const MAX_INLINE_RETRY_MS = 8_000;
 const BASE_BACKOFF_MS = 1_500;
+/** Used when a 429 has no Retry-After header, so bursts cannot hammer it. */
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 2_000;
 
 const cache = new Map<string, SignPoseSequence>();
 const inFlight = new Map<string, Promise<SignPoseSequence>>();
+
+/** While SignBridge is rate-limiting us, fail fast with the same cooldown
+ * instead of sending another request for every message/caller. */
+let upstreamBlockedUntil = 0;
+
+function rateLimitRemainingMs(): number | undefined {
+  const remaining = upstreamBlockedUntil - Date.now();
+  return remaining > 0 ? remaining : undefined;
+}
 
 function messageKey(messageId: string): string {
   return `message:${messageId}`;
@@ -76,6 +87,16 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function requestPose(text: string): Promise<SignPoseSequence> {
+  const blockedFor = rateLimitRemainingMs();
+  if (blockedFor !== undefined) {
+    const seconds = Math.max(1, Math.ceil(blockedFor / 1000));
+    throw new PoseServiceError(
+      429,
+      `The 2D signing service is rate-limiting requests. Please try again in about ${seconds}s.`,
+      blockedFor,
+    );
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.signbridgeTimeoutMs);
 
@@ -100,10 +121,13 @@ async function requestPose(text: string): Promise<SignPoseSequence> {
       const detail = body?.detail ?? body?.error ?? `SignBridge returned ${res.status}`;
 
       if (res.status === 429) {
+        const effectiveRetryMs = retryAfterMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+        upstreamBlockedUntil = Date.now() + effectiveRetryMs;
+        const seconds = Math.max(1, Math.ceil(effectiveRetryMs / 1000));
         throw new PoseServiceError(
           429,
-          "The 2D signing service is rate-limiting requests. Please try again shortly.",
-          retryAfterMs,
+          `The 2D signing service is rate-limiting requests. Please try again in about ${seconds}s.`,
+          effectiveRetryMs,
         );
       }
       if (res.status === 422) {
@@ -122,6 +146,7 @@ async function requestPose(text: string): Promise<SignPoseSequence> {
       throw new PoseServiceError(502, `The 2D signing service failed: ${detail}`);
     }
 
+    upstreamBlockedUntil = 0;
     return validatePose(await res.json());
   } catch (err) {
     if (err instanceof PoseServiceError) throw err;

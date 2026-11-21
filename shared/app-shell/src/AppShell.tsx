@@ -59,6 +59,23 @@ export function AppShell({
   // Auto-collapse on narrow screens (not saved as the user's choice).
   useEffect(() => { if (isNarrow) setPref(true); }, [isNarrow]);
 
+  // Allow content (e.g. the onboarding card) to reveal the navigation pane.
+  useEffect(() => {
+    const onOpenSidebar = () => {
+      if (isMobile) setDrawerOpen(true);
+      else setPref(false);
+    };
+    const onCloseSidebar = () => {
+      if (isMobile) setDrawerOpen(false);
+    };
+    window.addEventListener("signova:open-sidebar", onOpenSidebar);
+    window.addEventListener("signova:close-sidebar", onCloseSidebar);
+    return () => {
+      window.removeEventListener("signova:open-sidebar", onOpenSidebar);
+      window.removeEventListener("signova:close-sidebar", onCloseSidebar);
+    };
+  }, [isMobile]);
+
   // Close the drawer on navigation, on leaving mobile, and on Escape.
   useEffect(() => setDrawerOpen(false), [pathname, isMobile]);
   useEffect(() => {

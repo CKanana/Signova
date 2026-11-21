@@ -105,6 +105,9 @@ export const getMessagePoseHandler = async (
       if (err.retryAfterMs !== undefined) {
         res.setHeader("Retry-After", String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))));
       }
+      if (err.status === 429) {
+        res.setHeader("X-Signova-RateLimit-Source", "signbridge");
+      }
       const code =
         err.status === 429
           ? "SIGNBRIDGE_RATE_LIMITED"
@@ -115,6 +118,7 @@ export const getMessagePoseHandler = async (
               : "SIGNBRIDGE_ERROR";
       res.status(err.status).json({
         error: { code, message: err.message },
+        source: err.status === 429 ? "signbridge" : "pose",
         retryAfterMs: err.retryAfterMs ?? null,
       });
       return;

@@ -56,6 +56,12 @@
   --signova-surface:         var(--card, #211A2E);
   --signova-border:          var(--bd, #372B4D);
 
+  /* Content cards need their own dark surface */
+  --staff-card-bg:           var(--card, #211A2E);
+  --staff-card-border:       var(--bd, #372B4D);
+  --staff-card-border-subtle:#2D2340;
+  --staff-card-shadow:       0 2px 6px rgba(0, 0, 0, 0.4);
+
   /* Typography */
   --signova-text:            var(--tx, #F3EDF8);
   --signova-muted-text:      var(--mu, #B8ABCB);

@@ -5,7 +5,7 @@ const CACHE_LIMIT = 24;
 /** Two attempts total. More retries make an upstream rate limit worse. */
 const MAX_ATTEMPTS = 2;
 const BASE_RETRY_MS = 1500;
-const MAX_WAIT_MS = 15_000;
+const MAX_WAIT_MS = 60_000;
 
 const cache = new Map<string, SignPoseSequence>();
 const inFlight = new Map<string, Promise<SignPoseSequence>>();
