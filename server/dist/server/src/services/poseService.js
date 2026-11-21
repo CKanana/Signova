@@ -1,21 +1,39 @@
 import { config } from "../config/env.js";
 export class PoseServiceError extends Error {
     status;
-    constructor(status, message) {
+    retryAfterMs;
+    constructor(status, message, retryAfterMs) {
         super(message);
         this.status = status;
+        this.retryAfterMs = retryAfterMs;
         this.name = "PoseServiceError";
     }
 }
-const CACHE_LIMIT = 32;
+const CACHE_LIMIT = 64;
+/** Total attempts per request. Deliberately small: retrying more makes a
+ * rate-limited upstream worse, not better. */
+const MAX_ATTEMPTS = 2;
+/** Do not hold an HTTP request open for longer than this waiting on a
+ * Retry-After value; return 429/503 so the client can retry later instead. */
+const MAX_INLINE_RETRY_MS = 8_000;
+const BASE_BACKOFF_MS = 1_500;
 const cache = new Map();
-function remember(messageId, pose) {
+const inFlight = new Map();
+function messageKey(messageId) {
+    return `message:${messageId}`;
+}
+function textKey(text) {
+    return `text:${text.trim().toLowerCase()}`;
+}
+function remember(key, pose) {
+    if (cache.has(key))
+        cache.delete(key);
     if (cache.size >= CACHE_LIMIT) {
         const oldestKey = cache.keys().next().value;
         if (oldestKey)
             cache.delete(oldestKey);
     }
-    cache.set(messageId, pose);
+    cache.set(key, pose);
 }
 function validatePose(data) {
     const pose = data;
@@ -31,39 +49,51 @@ function validatePose(data) {
     }
     return pose;
 }
-export async function getMessagePose(messageId, text) {
-    const cached = cache.get(messageId);
-    if (cached)
-        return cached;
-    if (!config.signbridgeEnabled) {
-        throw new PoseServiceError(503, "2D signing is not enabled on this server.");
-    }
+/** Parse either form allowed by RFC 9110: delay-seconds or an HTTP-date. */
+function parseRetryAfter(value) {
+    if (!value)
+        return undefined;
+    const seconds = Number(value.trim());
+    if (Number.isFinite(seconds))
+        return Math.max(0, Math.round(seconds * 1000));
+    const date = Date.parse(value);
+    if (!Number.isNaN(date))
+        return Math.max(0, date - Date.now());
+    return undefined;
+}
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+async function requestPose(text) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), config.signbridgeTimeoutMs);
     try {
         const headers = { "content-type": "application/json" };
         if (config.signbridgeApiKey)
             headers["x-api-key"] = config.signbridgeApiKey;
-        const res = await fetch(`${config.signbridgeUrl}/v1/animations/structured`, {
+        const baseUrl = config.signbridgeUrl.trim().replace(/\/+$/, "");
+        const res = await fetch(`${baseUrl}/v1/animations/structured`, {
             method: "POST",
             headers,
             body: JSON.stringify({ text }),
             signal: controller.signal,
         });
         if (!res.ok) {
+            const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
             const body = (await res.json().catch(() => null));
             const detail = body?.detail ?? body?.error ?? `SignBridge returned ${res.status}`;
+            if (res.status === 429) {
+                throw new PoseServiceError(429, "The 2D signing service is rate-limiting requests. Please try again shortly.", retryAfterMs);
+            }
             if (res.status === 422) {
                 throw new PoseServiceError(422, `No 2D sign is available for some of this message. ${detail}`);
             }
             if (res.status === 503) {
-                throw new PoseServiceError(503, "The 2D signing service is unavailable.");
+                throw new PoseServiceError(503, "The 2D signing service is temporarily unavailable.", retryAfterMs);
             }
             throw new PoseServiceError(502, `The 2D signing service failed: ${detail}`);
         }
-        const pose = validatePose(await res.json());
-        remember(messageId, pose);
-        return pose;
+        return validatePose(await res.json());
     }
     catch (err) {
         if (err instanceof PoseServiceError)
@@ -77,6 +107,65 @@ export async function getMessagePose(messageId, text) {
         clearTimeout(timer);
     }
 }
+async function generatePose(text) {
+    if (!config.signbridgeEnabled) {
+        throw new PoseServiceError(503, "2D signing is not enabled on this server.");
+    }
+    let lastError = null;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+        try {
+            return await requestPose(text);
+        }
+        catch (err) {
+            if (!(err instanceof PoseServiceError))
+                throw err;
+            lastError = err;
+            const retryable = err.status === 429 || err.status === 503;
+            if (!retryable || attempt >= MAX_ATTEMPTS)
+                throw err;
+            const waitMs = err.retryAfterMs ?? BASE_BACKOFF_MS * 2 ** (attempt - 1);
+            // If the upstream asks for a long pause, stop holding the request and
+            // let the client show a pending/retry state with Retry-After.
+            if (waitMs > MAX_INLINE_RETRY_MS)
+                throw err;
+            // Small jitter prevents a burst of clients retrying in lockstep.
+            await sleep(waitMs + Math.floor(Math.random() * 250));
+        }
+    }
+    throw lastError ?? new PoseServiceError(502, "The 2D signing service failed.");
+}
+export async function getMessagePose(messageId, text) {
+    const idKey = messageKey(messageId);
+    const txtKey = textKey(text);
+    const cached = cache.get(idKey) ?? cache.get(txtKey);
+    if (cached) {
+        remember(idKey, cached);
+        remember(txtKey, cached);
+        return cached;
+    }
+    // Single-flight: concurrent requests for the same message (or identical
+    // text) share one SignBridge call instead of generating in parallel.
+    const pending = inFlight.get(idKey) ?? inFlight.get(txtKey);
+    if (pending)
+        return pending;
+    let job;
+    job = generatePose(text)
+        .then((pose) => {
+        remember(idKey, pose);
+        remember(txtKey, pose);
+        return pose;
+    })
+        .finally(() => {
+        if (inFlight.get(idKey) === job)
+            inFlight.delete(idKey);
+        if (inFlight.get(txtKey) === job)
+            inFlight.delete(txtKey);
+    });
+    inFlight.set(idKey, job);
+    inFlight.set(txtKey, job);
+    return job;
+}
 export function clearPoseCache() {
     cache.clear();
+    inFlight.clear();
 }

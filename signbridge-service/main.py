@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -73,6 +74,12 @@ app = FastAPI(
 
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 
+# The SignBridge pipeline uses a process-wide os.chdir() and is CPU-heavy.
+# Endpoints are declared as plain `def` so FastAPI runs them in its worker
+# threadpool (keeping the event loop responsive) and this lock serialises the
+# pipeline so two renders never race on the working directory or CPU.
+_RENDER_LOCK = threading.Lock()
+
 # ---------------------------------------------------------------------------
 # Request / response models
 # ---------------------------------------------------------------------------
@@ -123,7 +130,7 @@ def health() -> dict:
 
 
 @app.post("/v1/animations", status_code=201)
-async def create_animation(request: Request, body: AnimRequest):
+def create_animation(body: AnimRequest):
     """Render English text to an MP4 animation.
 
     Flow:
@@ -141,7 +148,8 @@ async def create_animation(request: Request, body: AnimRequest):
 
     # --- 2. Render (inside a dedicated output dir, unique filename) ---
     try:
-        result = generate_animations(text, output_dir=OUTPUT_DIR)
+        with _RENDER_LOCK:
+            result = generate_animations(text, output_dir=OUTPUT_DIR)
     except ConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
@@ -198,7 +206,7 @@ async def create_animation(request: Request, body: AnimRequest):
 
 
 @app.post("/v1/animations/structured", status_code=200)
-async def create_structured_pose(body: AnimRequest):
+def create_structured_pose(body: AnimRequest):
     """Return the real SignBridge joint sequence for English text.
 
     The response is consumed by Signova's own SVG avatar. It contains the
@@ -211,7 +219,8 @@ async def create_structured_pose(body: AnimRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     try:
-        result = generate_pose_sequence(text)
+        with _RENDER_LOCK:
+            result = generate_pose_sequence(text)
     except ConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:

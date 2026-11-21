@@ -5,6 +5,28 @@ import { Session } from "../../models/session.js";
 import { AuditLog } from "../../models/auditLog.js";
 import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from "../../utils/errors.js";
 import { createInvitation } from "../services/invitationService.js";
+function isValidObjectId(id) {
+    return typeof id === "string" && /^[0-9a-fA-F]{24}$/.test(id);
+}
+function escapeRegex(value) {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function serializeTeller(t) {
+    return {
+        id: t._id.toString(),
+        _id: t._id.toString(),
+        organization: t.organization.toString(),
+        name: t.name,
+        serviceLabel: t.serviceLabel ?? "",
+        serviceDesk: t.serviceDesk,
+        counterNumber: t.counterNumber,
+        pairingCode: t.pairingCode,
+        staffUser: t.staffUser ? t.staffUser.toString() : undefined,
+        status: t.status,
+        createdAt: t.createdAt ? new Date(t.createdAt).toISOString() : new Date().toISOString(),
+        updatedAt: t.updatedAt ? new Date(t.updatedAt).toISOString() : new Date().toISOString(),
+    };
+}
 /** Admin service — org-scoped queries and mutations. */
 export async function getOrganization(orgId) {
     if (typeof orgId === "string" && !orgId.match(/^[0-9a-fA-F]{24}$/)) {
@@ -190,17 +212,43 @@ export async function recordAdminAudit(action, organization, actor, target, req)
         console.error("[audit] failed to record admin event", action, err.message);
     }
 }
-export async function listTellers(orgId) {
-    const items = await Teller.find({ organization: orgId }).sort({ counterNumber: 1 });
-    return { items, total: items.length };
+export async function listTellers(orgId, opts = {}) {
+    const filter = { organization: orgId };
+    if (opts.status)
+        filter.status = opts.status;
+    if (opts.search) {
+        const q = new RegExp(escapeRegex(opts.search), "i");
+        filter.$or = [{ name: q }, { serviceDesk: q }, { counterNumber: q }, { pairingCode: q }];
+    }
+    const page = opts.page ?? 1;
+    const pageSize = opts.pageSize ?? 100;
+    const skip = (page > 0 ? page - 1 : 0) * pageSize;
+    const [docs, total] = await Promise.all([
+        Teller.find(filter).sort({ counterNumber: 1 }).skip(skip).limit(pageSize),
+        Teller.countDocuments(filter),
+    ]);
+    return { items: docs.map(serializeTeller), total };
 }
 export async function getTeller(orgId, tellerId) {
+    if (!isValidObjectId(tellerId))
+        throw new NotFoundError("Teller not found");
     const teller = await Teller.findOne({ _id: tellerId, organization: orgId });
     if (!teller)
         throw new NotFoundError("Teller not found");
-    return teller;
+    return serializeTeller(teller);
 }
 export async function createTeller(orgId, data, currentUserId, req) {
+    if (data.staffUser) {
+        if (!isValidObjectId(data.staffUser))
+            throw new NotFoundError("Staff user not found");
+        const staff = await User.findOne({
+            _id: data.staffUser,
+            organization: orgId,
+            role: { $in: ["STAFF", "ADMIN"] },
+        });
+        if (!staff)
+            throw new NotFoundError("Staff user not found");
+    }
     const existing = await Teller.findOne({
         organization: orgId,
         pairingCode: data.pairingCode?.toUpperCase(),
@@ -213,9 +261,11 @@ export async function createTeller(orgId, data, currentUserId, req) {
         organization: orgId,
     });
     await recordAdminAudit("TELLER_CREATE", orgId, currentUserId, teller._id.toString(), req);
-    return teller;
+    return serializeTeller(teller);
 }
 export async function updateTeller(orgId, tellerId, updates, currentUserId, req) {
+    if (!isValidObjectId(tellerId))
+        throw new NotFoundError("Teller not found");
     const updateData = {};
     const unsetData = {};
     // Copy scalar fields only — never pass raw empty strings to Mongoose ObjectId fields
@@ -234,6 +284,15 @@ export async function updateTeller(orgId, tellerId, updates, currentUserId, req)
             unsetData.staffUser = 1;
         }
         else {
+            if (!isValidObjectId(su))
+                throw new NotFoundError("Staff user not found");
+            const staff = await User.findOne({
+                _id: su,
+                organization: orgId,
+                role: { $in: ["STAFF", "ADMIN"] },
+            });
+            if (!staff)
+                throw new NotFoundError("Staff user not found");
             updateData.staffUser = su;
         }
     }
@@ -244,9 +303,11 @@ export async function updateTeller(orgId, tellerId, updates, currentUserId, req)
     if (!teller)
         throw new NotFoundError("Teller not found");
     await recordAdminAudit("TELLER_UPDATE", orgId, currentUserId, teller._id.toString(), req);
-    return teller;
+    return serializeTeller(teller);
 }
 export async function setTellerStatus(orgId, tellerId, status, currentUserId, req) {
+    if (!isValidObjectId(tellerId))
+        throw new NotFoundError("Teller not found");
     const current = await Teller.findOne({ _id: tellerId, organization: orgId });
     if (!current)
         throw new NotFoundError("Teller not found");
@@ -275,9 +336,11 @@ export async function setTellerStatus(orgId, tellerId, status, currentUserId, re
     if (!teller)
         throw new NotFoundError("Teller not found");
     await recordAdminAudit(`TELLER_${status}`, orgId, currentUserId, teller._id.toString(), req);
-    return teller;
+    return serializeTeller(teller);
 }
 export async function assignStaffToTeller(orgId, tellerId, staffUserId, currentUserId, req) {
+    if (!isValidObjectId(tellerId))
+        throw new NotFoundError("Teller not found");
     const teller = await Teller.findOne({ _id: tellerId, organization: orgId });
     if (!teller)
         throw new NotFoundError("Teller not found");
@@ -382,9 +445,43 @@ export async function listAuditLogs(orgId, opts) {
         filter.actor = opts.actor;
     if (opts.target)
         filter.target = opts.target;
-    const [items, total] = await Promise.all([
-        AuditLog.find(filter).sort({ at: -1 }).limit(opts.pageSize ?? 100),
+    if (opts.from || opts.to) {
+        const range = {};
+        if (opts.from)
+            range.$gte = new Date(opts.from);
+        if (opts.to)
+            range.$lte = new Date(opts.to);
+        filter.at = range;
+    }
+    const page = opts.page ?? 1;
+    const pageSize = opts.pageSize ?? 100;
+    const skip = (page > 0 ? page - 1 : 0) * pageSize;
+    const [docs, total] = await Promise.all([
+        AuditLog.find(filter)
+            .populate("actor", "name")
+            .sort({ at: -1 })
+            .skip(skip)
+            .limit(pageSize),
         AuditLog.countDocuments(filter),
     ]);
+    const items = docs.map((log) => {
+        const actor = log.actor;
+        const hasActor = actor && typeof actor === "object" && actor._id;
+        return {
+            id: log._id.toString(),
+            organization: log.organization ? log.organization.toString() : undefined,
+            action: log.action,
+            actor: hasActor
+                ? { id: actor._id.toString(), name: actor.name ?? "Unknown user" }
+                : actor
+                    ? { id: actor.toString(), name: "Unknown user" }
+                    : null,
+            target: log.target ?? null,
+            ip: log.ip ?? null,
+            userAgent: log.userAgent ?? null,
+            meta: log.meta ?? null,
+            createdAt: (log.at ?? new Date()).toISOString(),
+        };
+    });
     return { items, total };
 }

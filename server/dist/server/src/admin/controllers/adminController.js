@@ -220,12 +220,17 @@ export async function listPendingStaffHandler(req, res) {
 const listTellersQuerySchema = z.object({
     page: pageSchema.shape.page,
     pageSize: pageSizeSchema.shape.pageSize,
-    status: z.enum(["FREE", "BUSY", "OFFLINE"]).optional(),
+    status: z.enum(["FREE", "RESERVED", "BUSY", "OFFLINE"]).optional(),
     search: z.string().max(100).optional(),
 });
 export async function listTellersHandler(req, res) {
     const query = listTellersQuerySchema.parse(req.query);
-    const { items, total } = await adminService.listTellers(req.auth.orgId);
+    const { items, total } = await adminService.listTellers(req.auth.orgId, {
+        page: query.page,
+        pageSize: query.pageSize,
+        status: query.status,
+        search: query.search,
+    });
     res.json({ items, page: query.page, pageSize: query.pageSize, total, totalPages: Math.ceil(total / query.pageSize) });
 }
 export async function getTellerHandler(req, res) {
@@ -309,6 +314,8 @@ export async function listAuditLogsHandler(req, res) {
         action: query.action,
         actor: query.actor,
         target: query.target,
+        from: query.from,
+        to: query.to,
         page: query.page,
         pageSize: query.pageSize,
     });

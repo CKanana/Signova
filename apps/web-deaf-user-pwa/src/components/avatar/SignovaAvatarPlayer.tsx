@@ -37,12 +37,14 @@ export function SignovaAvatarPlayer({
   const [pose, setPose] = useState<SignPoseSequence | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setRetryNotice(null);
     setPose(null);
 
     if (!sessionId) {
@@ -51,9 +53,18 @@ export function SignovaAvatarPlayer({
       return;
     }
 
-    loadSignPose(sessionId, message.id)
+    loadSignPose(sessionId, message.id, {
+      onRetry: ({ attempt, waitMs }) => {
+        if (cancelled) return;
+        const seconds = Math.max(1, Math.ceil(waitMs / 1000));
+        setRetryNotice(
+          `The signing service is busy. Retrying in ${seconds}s (attempt ${attempt + 1}).`,
+        );
+      },
+    })
       .then((sequence) => {
         if (cancelled) return;
+        setRetryNotice(null);
         if (!sequence.frames.length) {
           setError("The signing service returned no poses for this message.");
           return;
@@ -62,6 +73,7 @@ export function SignovaAvatarPlayer({
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        setRetryNotice(null);
         setError(
           err instanceof Error
             ? err.message
@@ -103,7 +115,9 @@ export function SignovaAvatarPlayer({
     ...new Set((pose?.droppedLetters ?? []).map((item) => item.word)),
   ];
   const status = loading
-    ? "PREPARING"
+    ? retryNotice
+      ? "RETRYING"
+      : "PREPARING"
     : error
       ? hasVideoFallback
         ? "VIDEO FALLBACK"
@@ -141,9 +155,12 @@ export function SignovaAvatarPlayer({
         <>
           <div className="sn-avatar-loading" role="status" aria-live="polite">
             <span className="sn-avatar-spinner" aria-hidden="true" />
-            <p className="sn-avatar-loading__title">Preparing 2D sign…</p>
+            <p className="sn-avatar-loading__title">
+              {retryNotice ? "Waiting for the signing service…" : "Preparing 2D sign…"}
+            </p>
             <p className="sn-avatar-loading__text">
-              Signova is loading the signing sequence for this message.
+              {retryNotice ??
+                "Signova is loading the signing sequence for this message."}
             </p>
           </div>
           <div className="sn-avatar-caption">

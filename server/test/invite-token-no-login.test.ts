@@ -11,7 +11,7 @@ import { test, before, after } from "node:test";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import http from "node:http";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID as uuidv4 } from "node:crypto";
 import { authenticator } from "otplib";
 import { Organization } from "../src/models/organization.js";
 import { User } from "../src/models/user.js";
@@ -34,7 +34,10 @@ function check(name: string, cond: boolean, detail = ""): void {
 }
 
 function authHeader(token: string): any {
-  return { headers: { authorization: "Bearer " + token } };
+  return {
+    authorization: "Bearer " + token,
+    "content-type": "application/json",
+  };
 }
 
 async function login(email: string, password: string) {
@@ -74,7 +77,7 @@ before(async () => {
   process.env.REFRESH_TOKEN_TTL = "7d";
   process.env.CHALLENGE_TOKEN_SECRET = "test-challenge-secret-value-1234567890abcdef";
   process.env.CHALLENGE_TOKEN_TTL = "5m";
-  process.env.TOTP_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef";
+  process.env.TOTP_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   process.env.APP_NAME = "SignovaTest";
   process.env.TRANSLATION_LOW_CONFIDENCE = "0.6";
 
@@ -128,7 +131,7 @@ after(async () => {
 // ===== Step 1: create staff invite as admin (no tokens printed) =====
 
 test("invite: admin creates a staff invite (201) and captures the token", async () => {
-  const email = "sarah@" + uuidv4() + ".test";
+  const email = "sarah." + uuidv4() + "@signova.test";
   const name = "Sarah Otieno";
   const res = await fetch(base + "/api/admin/staff/invite", {
     method: "POST",
@@ -147,7 +150,7 @@ test("invite: admin creates a staff invite (201) and captures the token", async 
 // ===== Step 2: NO login — accept invite with a VALID token =====
 
 test("invite: accept invitation with valid token (no login) (200)", async () => {
-  const email = "kenya@" + uuidv4() + ".test";
+  const email = "kenya." + uuidv4() + "@signova.test";
   const name = "Kenya Kamau";
   const res = await fetch(base + "/api/admin/staff/invite", {
     method: "POST",
@@ -175,7 +178,7 @@ test("invite: accept invitation with valid token (no login) (200)", async () => 
 // ===== Step 3: NO login — accept staff setup with a valid token =====
 
 test("staffsetup: accept staff setup with valid token (no login) (200)", async () => {
-  const email = "staff@" + uuidv4() + ".test";
+  const email = "staff." + uuidv4() + "@signova.test";
   const name = "Staff One";
   const res = await fetch(base + "/api/admin/staff/invite", {
     method: "POST",
@@ -201,7 +204,7 @@ test("staffsetup: accept staff setup with valid token (no login) (200)", async (
 // ===== Step 4: NO login — expired token =====
 
 test("invite: accept invitation with expired token (404/400/500)", async () => {
-  const email = "expired@" + uuidv4() + ".test";
+  const email = "expired." + uuidv4() + "@signova.test";
   const name = "Expired One";
   const res = await fetch(base + "/api/admin/staff/invite", {
     method: "POST",
@@ -232,7 +235,7 @@ test("invite: accept invitation with expired token (404/400/500)", async () => {
 // ===== Step 5: NO login — already-used token =====
 
 test("invite: accept invitation with already-used token (replay)", async () => {
-  const email = "used@" + uuidv4() + ".test";
+  const email = "used." + uuidv4() + "@signova.test";
   const name = "Used One";
   const res = await fetch(base + "/api/admin/staff/invite", {
     method: "POST",

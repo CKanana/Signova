@@ -1,6 +1,5 @@
 import { Teller } from "../models/teller.js";
-import { NotFoundError, ConflictError } from "../utils/errors.js";
-import { releaseTeller } from "./sessionService.js";
+import { NotFoundError, ConflictError, BadRequestError } from "../utils/errors.js";
 export async function listTellers(orgId) {
     return Teller.find({ organization: orgId }).sort({ counterNumber: 1 });
 }
@@ -26,20 +25,23 @@ export async function updateTeller(orgId, tellerId, updates) {
     return teller;
 }
 export async function updateTellerAvailability(orgId, tellerId, status) {
-    if (status === "BUSY") {
-        // Explicit admin availability change: mark BUSY directly (a session
-        // request, by contrast, reserves the teller as RESERVED first).
-        const booked = await Teller.findOneAndUpdate({ _id: tellerId, organization: orgId, status: "FREE" }, { $set: { status: "BUSY" } }, { new: true });
-        if (!booked)
-            throw new ConflictError("Teller is currently in a session");
-        return booked;
-    }
-    // FREE / OFFLINE: release any live RESERVED lease if present; do not
-    // error when the teller is already FREE/OFFLINE.
-    await releaseTeller(orgId, tellerId);
-    // Confirm the teller still exists (or the org-scoped query resolves it).
-    const teller = await Teller.findById(tellerId);
+    const teller = await Teller.findOne({ _id: tellerId, organization: orgId });
     if (!teller)
         throw new NotFoundError("Teller not found");
-    return teller;
+    if (status === "BUSY") {
+        // Explicit availability change: only a free counter can be marked BUSY.
+        if (teller.status !== "FREE") {
+            throw new ConflictError("Teller is currently in a session");
+        }
+        teller.status = "BUSY";
+        await teller.save();
+        return teller;
+    }
+    if (teller.status === "BUSY") {
+        throw new BadRequestError("Finish or end the active session before changing availability.");
+    }
+    const updated = await Teller.findOneAndUpdate({ _id: tellerId, organization: orgId }, { $set: { status } }, { new: true });
+    if (!updated)
+        throw new NotFoundError("Teller not found");
+    return updated;
 }

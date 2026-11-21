@@ -24,6 +24,22 @@ export const apiLimiter = rateLimit({
   max: 300,
   standardHeaders: true,
   legacyHeaders: false,
+  handler: (req, res) => {
+    const resetTime = (
+      req as typeof req & { rateLimit?: { resetTime?: Date } }
+    ).rateLimit?.resetTime;
+    const retryAfterSeconds = resetTime
+      ? Math.max(1, Math.ceil((resetTime.getTime() - Date.now()) / 1000))
+      : Math.ceil(15 * 60);
+    res.setHeader("Retry-After", String(retryAfterSeconds));
+    res.status(429).json({
+      error: {
+        code: "RATE_LIMITED",
+        message: "Too many requests. Please try again shortly.",
+      },
+      retryAfterMs: retryAfterSeconds * 1000,
+    });
+  },
 });
 
 /**

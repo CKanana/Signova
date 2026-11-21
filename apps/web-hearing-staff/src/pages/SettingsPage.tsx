@@ -6,6 +6,7 @@ import { Card, CardHeader } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 import { ErrorBanner, LoadingState } from "../components/ui/States";
+import { OPEN_ONBOARDING_EVENT } from "../components/StaffOnboarding";
 
 /** Eye-open icon for password show */
 function EyeIcon() {
@@ -122,6 +123,24 @@ export function SettingsPage() {
           </div>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader title="Getting started" eyebrow="New to Teller Desk?" />
+        <div className="staff-card__body staff-stack">
+          <p style={{ margin: 0, color: "var(--signova-muted-text)", fontSize: 14, lineHeight: 1.55 }}>
+            Take the step-by-step tour again to review availability, incoming requests,
+            live conversations and session history.
+          </p>
+          <div>
+            <Button
+              variant="secondary"
+              onClick={() => window.dispatchEvent(new Event(OPEN_ONBOARDING_EVENT))}
+            >
+              Replay the guided tour
+            </Button>
+          </div>
+        </div>
+      </Card>
 
       <Card>
         <CardHeader title="Change password" />

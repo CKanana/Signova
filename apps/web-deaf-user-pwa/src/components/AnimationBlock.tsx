@@ -3,7 +3,7 @@ import { Play, Pause, RefreshCcw, Expand, Minimize2, AlertCircle, Loader2 } from
 import { API_BASE_URL } from "../config";
 import { getAuthToken } from "../services/api";
 
-export type AnimationStatus = "pending" | "ready" | "failed" | "skipped";
+export type AnimationStatus = "pending" | "retry" | "ready" | "failed" | "skipped";
 
 interface AnimationBlockProps {
   messageId: string;
@@ -56,7 +56,7 @@ export function AnimationBlock({
 
   const isReady = status === "ready" && !!fullUrl;
   const isFailed = status === "failed" || fetchFailed || videoFailed;
-  const isPending = status === "pending" || status === null;
+  const isPending = status === "pending" || status === "retry" || status === null;
 
   useEffect(() => {
     if (isReady) setShouldLoad(true);

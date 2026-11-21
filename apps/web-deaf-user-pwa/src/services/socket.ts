@@ -24,7 +24,7 @@ export type StaffMessagePayload = {
   generationStatus: "pending" | "generating" | "completed" | "failed";
   /** Phase 2: full animation object (optional, additive). */
   animation?: {
-    status: "pending" | "ready" | "failed" | "skipped";
+    status: "pending" | "retry" | "ready" | "failed" | "skipped";
     url: string | null;
     durationMs: number | null;
     requestedAt: string | null;

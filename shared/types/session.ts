@@ -33,7 +33,7 @@ export interface Message {
   generationStatus?: "pending" | "generating" | "completed" | "failed";
   /** Phase 2: async text-to-ASL animation status. Optional and additive. */
   animation?: {
-    status: "pending" | "ready" | "failed" | "skipped";
+    status: "pending" | "retry" | "ready" | "failed" | "skipped";
     url: string | null;
     durationMs: number | null;
     requestedAt: string | null;

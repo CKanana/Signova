@@ -400,6 +400,103 @@ async function main(): Promise<void> {
   });
   assert.equal(audit.status, 200, `audit-logs 200, got ${audit.status}`);
   assert.ok(Array.isArray((audit.body as any).items), "audit items should be an array");
+  const auditItems = (audit.body as any).items as any[];
+  assert.ok(
+    auditItems.every((l) => typeof l.id === "string" && typeof l.createdAt === "string"),
+    "audit entries must expose id and createdAt",
+  );
+  assert.ok(
+    auditItems.some((l) => l.action === "TELLER_CREATE"),
+    "audit entries must include teller events",
+  );
+  const tellerAudit = auditItems.find((l) => l.action === "TELLER_CREATE");
+  assert.ok(tellerAudit?.actor?.id, "audit actor id should be populated");
+  assert.ok(tellerAudit?.actor?.name, "audit actor name should be populated");
+
+  // --- 13b. Counter edit + assignment + filters ---
+  console.log("\n[13b] Counter edit + assignment + filters");
+  const counterCreate = await j("/api/admin/tellers", {
+    method: "POST",
+    headers: authHeaders(aToken),
+    body: JSON.stringify({
+      name: "EditMe Counter",
+      serviceDesk: "Block A",
+      counterNumber: "77",
+      pairingCode: "EDIT77",
+    }),
+  });
+  assert.equal(counterCreate.status, 201, `counter create 201, got ${counterCreate.status}`);
+  const createdTeller = (counterCreate.body as any).teller;
+  const editId = createdTeller?.id;
+  assert.ok(editId, "teller create response must include id");
+  assert.equal(createdTeller?._id, editId, "id and _id must both be present");
+
+  const counterEdit = await j(`/api/admin/tellers/${editId}`, {
+    method: "PUT",
+    headers: authHeaders(aToken),
+    body: JSON.stringify({
+      name: "Renamed Counter",
+      serviceDesk: "Block B",
+      counterNumber: "78",
+      serviceLabel: "KSL · English",
+    }),
+  });
+  assert.equal(counterEdit.status, 200, `counter update 200, got ${counterEdit.status}`);
+  const editedTeller = (counterEdit.body as any).teller;
+  assert.equal(editedTeller?.name, "Renamed Counter", "counter name should change");
+  assert.equal(editedTeller?.counterNumber, "78", "counter number should change");
+  assert.equal(editedTeller?.id, editId, "counter id must be stable");
+
+  const graceUser = await User.findOne({ email: "grace@signova.test" }).lean();
+  assert.ok(graceUser, "seeded staff must exist");
+  const assignOk = await j(`/api/admin/tellers/${editId}/assign`, {
+    method: "POST",
+    headers: authHeaders(aToken),
+    body: JSON.stringify({ staffUserId: graceUser!._id.toString() }),
+  });
+  assert.equal(assignOk.status, 200, `assign staff 200, got ${assignOk.status}`);
+  assert.equal(
+    (assignOk.body as any).teller?.staffUser,
+    graceUser!._id.toString(),
+    "assigned staff should be returned",
+  );
+
+  const unassignOk = await j(`/api/admin/tellers/${editId}`, {
+    method: "PUT",
+    headers: authHeaders(aToken),
+    body: JSON.stringify({ staffUser: "" }),
+  });
+  assert.equal(unassignOk.status, 200, `unassign staff 200, got ${unassignOk.status}`);
+  assert.equal((unassignOk.body as any).teller?.staffUser, undefined, "staff should be unassigned");
+
+  const counterSearch = await j("/api/admin/tellers?search=Renamed", {
+    headers: authHeaders(aToken),
+  });
+  assert.equal(counterSearch.status, 200, `counter search 200, got ${counterSearch.status}`);
+  assert.ok(
+    (counterSearch.body as any).items?.some((t: any) => t.id === editId),
+    "search should find the renamed counter",
+  );
+
+  const counterOffline = await j(`/api/admin/tellers/${editId}/status`, {
+    method: "PATCH",
+    headers: authHeaders(aToken),
+    body: JSON.stringify({ status: "OFFLINE" }),
+  });
+  assert.equal(counterOffline.status, 200, `counter status 200, got ${counterOffline.status}`);
+
+  const offlineList = await j("/api/admin/tellers?status=OFFLINE", {
+    headers: authHeaders(aToken),
+  });
+  assert.equal(offlineList.status, 200, `counter status filter 200, got ${offlineList.status}`);
+  assert.ok(
+    (offlineList.body as any).items?.every((t: any) => t.status === "OFFLINE"),
+    "status filter should return only OFFLINE counters",
+  );
+  assert.ok(
+    (offlineList.body as any).items?.some((t: any) => t.id === editId),
+    "status filter should include the edited counter",
+  );
 
   // --- 14. Admin login/2FA/refresh lifecycle ---
   console.log("\n[14] Admin login/2FA/refresh lifecycle");

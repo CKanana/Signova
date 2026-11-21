@@ -11,7 +11,7 @@ export function WelcomeScreen() {
   const welcomeMsg = organisation?.welcomeMessage || "Communication support is available in sign language or text.";
 
   return (
-    <div style={styles.container}>
+    <div className="pwa-screen pwa-welcome" style={styles.container}>
       {/* Blurred background image (restored original design). */}
       <div style={styles.bgWrap}>
         <img src="/assets/kenyan-deaf-user-signing.jpg" alt="" style={styles.bgImage} />
@@ -19,21 +19,23 @@ export function WelcomeScreen() {
       </div>
 
       {/* Header — solid purple bar, reversed logo, hospital name (white). */}
-      <header style={styles.header}>
+      <header className="pwa-header" style={styles.header}>
         <img
           src="/assets/signova-logo-horizontal-light.png"
           alt="Signova"
+          className="pwa-brand-logo"
           style={styles.brandLogo}
         />
-        <div style={styles.brandText}>
-          <span style={styles.brandName}>{orgName}</span>
-          <span style={styles.brandCode}>{orgShort}</span>
+        <div className="pwa-brand-text" style={styles.brandText}>
+          <span className="pwa-brand-name" style={styles.brandName}>{orgName}</span>
+          <span className="pwa-brand-code" style={styles.brandCode}>{orgShort}</span>
         </div>
-        <div style={styles.headerActions}>
+        <div className="pwa-header-actions" style={styles.headerActions}>
           <button
             type="button"
             aria-label="Accessibility settings"
             onClick={() => goToStep("settings")}
+            className="pwa-icon-button"
             style={styles.iconButton}
           >
             <svg width="20" height="20" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -46,6 +48,7 @@ export function WelcomeScreen() {
             type="button"
             aria-label="Help and guidance"
             onClick={() => goToStep("help")}
+            className="pwa-icon-button"
             style={styles.iconButton}
           >
             <svg width="20" height="20" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -57,24 +60,24 @@ export function WelcomeScreen() {
         </div>
       </header>
 
-      <main style={styles.main}>
-        <div style={styles.content}>
+      <main className="pwa-main pwa-welcome-main" style={styles.main}>
+        <div className="pwa-welcome-content" style={styles.content}>
           {/* Eyebrow pill — lavender fill, purple-800 text. */}
-          <div style={styles.eyebrowPill}>
+          <div className="pwa-welcome-eyebrow" style={styles.eyebrowPill}>
             {orgShort} - SIGN LANGUAGE AND TEXT SUPPORT
           </div>
 
           {/* Hero heading — extra bold, purple-800. */}
-          <h1 style={styles.heading}>Welcome to {orgName}</h1>
+          <h1 className="pwa-welcome-heading" style={styles.heading}>Welcome to {orgName}</h1>
 
           {/* Tagline — semi-bold purple-600. */}
-          <p style={styles.tagline}>Every conversation deserves to be understood.</p>
+          <p className="pwa-welcome-tagline" style={styles.tagline}>Every conversation deserves to be understood.</p>
 
           {/* Body — ink 18px. */}
-          <p style={styles.body}>{welcomeMsg}</p>
+          <p className="pwa-welcome-body" style={styles.body}>{welcomeMsg}</p>
 
           {/* Buttons — primary solid purple, secondary cream with purple border. */}
-          <div style={styles.buttonStack}>
+          <div className="pwa-welcome-actions" style={styles.buttonStack}>
             <TouchButton
               variant="primary"
               size="touch"

@@ -4,7 +4,7 @@ import { TouchButton } from "../components/ui/TouchButton";
 import { ArrowRight, Check, MapPin, Users } from "lucide-react";
 
 export function TellerSelectionScreen() {
-  const { tellers, selectTeller, loadTellers, isLoadingTellers, isCreatingSession, error, organisation } = useSession();
+  const { tellers, selectTeller, loadTellers, isLoadingTellers, isCreatingSession, error, organisation, goToStep } = useSession();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredTellerId, setHoveredTellerId] = useState<string | null>(null);
 
@@ -32,22 +32,25 @@ export function TellerSelectionScreen() {
   const selectedTeller = selectedId ? tellers.find((t) => t._id === selectedId) : null;
 
   return (
-    <div style={styles.container}>
+    <div className="pwa-screen pwa-teller" style={styles.container}>
       {/* Header — solid purple bar, reversed logo, hospital name (white). */}
-      <header style={styles.header}>
+      <header className="pwa-header" style={styles.header}>
         <img
           src="/assets/signova-logo-horizontal-light.png"
           alt="Signova"
+          className="pwa-brand-logo"
           style={styles.brandLogo}
         />
-        <div style={styles.brandText}>
-          <span style={styles.brandName}>{organisation?.name || "Kenyatta National Hospital"}</span>
-          <span style={styles.brandCode}>{organisation?.shortName || "KNH"}</span>
+        <div className="pwa-brand-text" style={styles.brandText}>
+          <span className="pwa-brand-name" style={styles.brandName}>{organisation?.name || "Kenyatta National Hospital"}</span>
+          <span className="pwa-brand-code" style={styles.brandCode}>{organisation?.shortName || "KNH"}</span>
         </div>
-        <div style={styles.headerActions}>
+        <div className="pwa-header-actions" style={styles.headerActions}>
           <button
             type="button"
             aria-label="Accessibility settings"
+            onClick={() => goToStep("settings")}
+            className="pwa-icon-button"
             style={styles.iconButton}
           >
             <svg width="20" height="20" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -59,6 +62,8 @@ export function TellerSelectionScreen() {
           <button
             type="button"
             aria-label="Help and guidance"
+            onClick={() => goToStep("help")}
+            className="pwa-icon-button"
             style={styles.iconButton}
           >
             <svg width="20" height="20" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -70,17 +75,17 @@ export function TellerSelectionScreen() {
         </div>
       </header>
 
-      <main style={styles.main}>
-        <div style={styles.content}>
-          <div style={styles.intro}>
+      <main className="pwa-main pwa-teller-main" style={styles.main}>
+        <div className="pwa-teller-content" style={styles.content}>
+          <div className="pwa-teller-intro" style={styles.intro}>
             <div style={styles.availabilityLabel}>
               <div style={mergeStyles(styles.availabilityDot, { background: "var(--success-dot)" })} />
               <span style={styles.availabilityText}>
                 {isLoadingTellers ? "LOADING TELLERS…" : `${availableTellers.length} TELLERS AVAILABLE`}
               </span>
             </div>
-            <h2 style={styles.title}>Choose a teller</h2>
-            <p style={styles.subtitle}>
+            <h2 className="pwa-teller-title" style={styles.title}>Choose a teller</h2>
+            <p className="pwa-teller-subtitle" style={styles.subtitle}>
               Select who you would like to help with your conversation.
             </p>
           </div>
@@ -116,11 +121,12 @@ export function TellerSelectionScreen() {
           )}
 
           {!isLoadingTellers && availableTellers.length > 0 && (
-            <div style={styles.tellerList}>
+            <div className="pwa-teller-list" style={styles.tellerList}>
               {availableTellers.map((teller) => (
                 <article
                   key={teller._id}
-                style={mergeStyles(
+                  className="pwa-teller-card"
+                  style={mergeStyles(
                   styles.tellerCard,
                   selectedId === teller._id ? styles.tellerCardSelected : undefined,
                   hoveredTellerId === teller._id ? styles.tellerCardHover : undefined,
@@ -139,7 +145,7 @@ export function TellerSelectionScreen() {
                   onMouseEnter={() => setHoveredTellerId(teller._id)}
                   onMouseLeave={() => setHoveredTellerId(null)}
                 >
-                  <div style={styles.avatar}>
+                  <div className="pwa-teller-avatar" style={styles.avatar}>
                     {getInitials(teller.name)}
                   </div>
                   <div style={styles.tellerDetails}>
@@ -169,7 +175,7 @@ export function TellerSelectionScreen() {
             </div>
           )}
 
-          <div style={styles.actionsHint}>
+          <div className="pwa-teller-hint" style={styles.actionsHint}>
             <span style={styles.hintLabel}>Choose a teller</span>
             <span style={styles.hintSub}>Select someone to continue</span>
           </div>
@@ -177,9 +183,9 @@ export function TellerSelectionScreen() {
       </main>
 
       {/* Sticky bottom action bar — above safe area. */}
-      <footer style={styles.footer}>
-        <div style={styles.footerInner}>
-          <div style={styles.footerSelection}>
+      <footer className="pwa-teller-footer" style={styles.footer}>
+        <div className="pwa-teller-footer-inner" style={styles.footerInner}>
+          <div className="pwa-teller-footer-selection" style={styles.footerSelection}>
             <div style={mergeStyles(styles.footerMark, selectedId ? styles.footerMarkSelected : undefined)}>
               {selectedId ? <Check size={19} color="#FFFFFF" /> : <Users size={19} color="var(--purple-600)" />}
             </div>

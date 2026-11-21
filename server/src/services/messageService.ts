@@ -232,6 +232,22 @@ interface QueueItem {
 const MAX_CONCURRENCY = 2;
 const MAX_RETRIES = 3;
 const INITIAL_BACKOFF_MS = 1500;
+/** Longest time a background job will wait on a Retry-After header before
+ * exposing a "retry" status instead of holding the queue. */
+const MAX_RETRY_AFTER_WAIT_MS = 60_000;
+
+/** Message ids with a queued or running job. Prevents a second enqueue (from
+ * REST send, startup requeue, or a manual retry) generating the same file. */
+const activeJobs = new Set<string>();
+
+function parseRetryAfter(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const seconds = Number(value.trim());
+  if (Number.isFinite(seconds)) return Math.max(0, Math.round(seconds * 1000));
+  const date = Date.parse(value);
+  if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
+  return undefined;
+}
 
 let queue: QueueItem[] = [];
 let running = 0;
@@ -268,8 +284,26 @@ function processQueue(): void {
     const idx = queue.indexOf(item);
     if (idx === -1) return;
     queue[idx] = { ...item, status: "processing" };
+    const active = queue[idx];
     running++;
-    void runAnimationJob(queue[idx]);
+    void runAnimationJob(active).catch(async (err) => {
+      // Never leave the queue slot or the dedupe entry stuck on an unexpected
+      // error (for example a transient database failure in setAnimationStatus).
+      // eslint-disable-next-line no-console
+      console.error("[animation] job crashed:", err);
+      running = Math.max(0, running - 1);
+      queue = queue.filter((x) => x !== active);
+      activeJobs.delete(active.messageId);
+      try {
+        await setAnimationStatus(active.messageId, active.sessionId, {
+          status: "failed",
+          error: "animation_job_error",
+        });
+      } catch {
+        // Best effort; the queue must keep moving regardless.
+      }
+      processQueue();
+    });
   }
 }
 
@@ -282,6 +316,7 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
       status: "failed",
       error: "animation_service_unavailable",
     });
+    activeJobs.delete(messageId);
     running = Math.max(0, running - 1);
     queue = queue.filter((x) => x !== item);
     processQueue();
@@ -294,6 +329,7 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
       status: "skipped",
       error: !text.trim() ? "empty" : "not_eligible",
     });
+    activeJobs.delete(messageId);
     running = Math.max(0, running - 1);
     queue = queue.filter((x) => x !== item);
     processQueue();
@@ -316,6 +352,7 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
           url: `/api/sessions/${sessionId}/messages/${messageId}/animation`,
           durationMs: hit.durationMs,
         });
+        activeJobs.delete(messageId);
         running = Math.max(0, running - 1);
         queue = queue.filter((x) => x !== item);
         processQueue();
@@ -331,6 +368,8 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
   let arrayBuffer: ArrayBuffer | null = null;
   let durationMs: number | null = null;
   let serviceError: string | null = null;
+  let rateLimited = false;
+  let retryAfterMs: number | undefined;
 
   try {
     const controller = new AbortController();
@@ -347,6 +386,10 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
 
     if (!res.ok) {
       serviceError = `signbridge returned ${res.status}`;
+      if (res.status === 429) {
+        rateLimited = true;
+        retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
+      }
     } else if (res.headers.get("content-type")?.includes("video/mp4")) {
       arrayBuffer = await res.arrayBuffer();
       const raw = res.headers.get("X-SignBridge-Duration-Sec");
@@ -372,6 +415,40 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
       url: `/api/sessions/${sessionId}/messages/${messageId}/animation`,
       durationMs,
     });
+    activeJobs.delete(messageId);
+    running = Math.max(0, running - 1);
+    queue = queue.filter((x) => x !== item);
+    processQueue();
+    return;
+  }
+
+  // --- Rate limited: honour Retry-After, never open the circuit -------------
+  if (rateLimited) {
+    const waitMs = Math.min(
+      retryAfterMs ?? INITIAL_BACKOFF_MS * 2 ** (item.attempts - 1),
+      MAX_RETRY_AFTER_WAIT_MS,
+    );
+    const canRetry =
+      item.attempts < MAX_RETRIES &&
+      (retryAfterMs === undefined || retryAfterMs <= MAX_RETRY_AFTER_WAIT_MS);
+
+    if (canRetry) {
+      item.attempts += 1;
+      queue.push({ ...item, status: "queued" } as QueueItem);
+      setTimeout(() => processQueue(), waitMs);
+      running = Math.max(0, running - 1);
+      queue = queue.filter((x) => x !== item);
+      processQueue();
+      return;
+    }
+
+    // Too many retries or a long cool-down requested: expose a retry state so
+    // the client can surface "preparing" instead of "failed".
+    await setAnimationStatus(messageId, sessionId, {
+      status: "retry",
+      error: "animation_service_rate_limited",
+    });
+    activeJobs.delete(messageId);
     running = Math.max(0, running - 1);
     queue = queue.filter((x) => x !== item);
     processQueue();
@@ -396,6 +473,7 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
     status: "failed",
     error: serviceError ?? "animation_generation_failed",
   });
+  activeJobs.delete(messageId);
   running = Math.max(0, running - 1);
   queue = queue.filter((x) => x !== item);
   processQueue();
@@ -405,6 +483,10 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
 export function enqueueAnimationJob(messageId: string, sessionId: string, text: string): void {
   if (!signbridgeEnabled) return;
   if (!needsAnimation("STAFF", text)) return;
+  // A message may be enqueued by the send flow, the startup requeue, and a
+  // manual retry; only one generation job should ever be active per message.
+  if (activeJobs.has(messageId)) return;
+  activeJobs.add(messageId);
   queue.push({ messageId, sessionId, text, attempts: 1, status: "queued" });
   processQueue();
 }

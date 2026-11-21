@@ -37,7 +37,7 @@ export function AvatarHand({ hand }: AvatarHandProps) {
     (point): point is Point => Boolean(point),
   );
   const anchor = wrist ?? center;
-  const scale = 1.34;
+  const scale = 1;
 
   const palmPath =
     wrist && detailedKnuckles.length >= 3

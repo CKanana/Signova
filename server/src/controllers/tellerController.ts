@@ -9,6 +9,7 @@ import {
   updateTellerAvailability,
 } from "../services/tellerService.js";
 import { recordAudit } from "../services/auditService.js";
+import { ForbiddenError } from "../utils/errors.js";
 import { paramId } from "../utils/params.js";
 
 const createSchema = z.object({
@@ -63,7 +64,23 @@ export const updateTellerHandler = [
 export const availabilityHandler = [
   validate({ body: availabilitySchema }),
   async (req: Request, res: Response): Promise<void> => {
-    const teller = await updateTellerAvailability(req.auth!.orgId, paramId(req), req.body.status);
-    res.json({ teller });
+    const tellerId = paramId(req);
+    // Org-scoped lookup: a teller id from another organization resolves to 404.
+    const teller = await getTeller(req.auth!.orgId, tellerId);
+    // Staff may only change the counter assigned to them.
+    if (
+      req.auth!.role === "STAFF" &&
+      String(teller.staffUser ?? "") !== req.auth!.sub
+    ) {
+      throw new ForbiddenError(
+        "You can only change the availability of your assigned counter.",
+      );
+    }
+    const updated = await updateTellerAvailability(
+      req.auth!.orgId,
+      tellerId,
+      req.body.status,
+    );
+    res.json({ teller: updated });
   },
 ];

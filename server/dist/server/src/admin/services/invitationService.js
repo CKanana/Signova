@@ -187,15 +187,18 @@ export async function resendInvitation(orgId, userId, req, invitedBy) {
     const org = await Organization.findById(orgId);
     if (!org)
         throw new NotFoundError("Organization not found.");
+    if (!/^[0-9a-fA-F]{24}$/.test(userId)) {
+        throw new NotFoundError("Staff member not found.");
+    }
     // Resolve the staff by their id (the frontend passes the uid) so we can
     // target the email stored on the account, never an email from the request.
     const user = await User.findById(userId);
-    // Allow resend for any inactive STAFF member in this org that hasn't completed
-    // setup yet (isActive=false means they haven't accepted their invite + enrolled 2FA).
-    if (!user || user.organization.toString() !== String(orgId) || user.role !== "STAFF") {
+    // Allow resend for any staff/admin member in this org that hasn't completed
+    // setup yet (twoFactorEnabled=false means they haven't finished onboarding).
+    if (!user || user.organization.toString() !== String(orgId) || !["STAFF", "ADMIN"].includes(user.role)) {
         throw new NotFoundError("Staff member not found.");
     }
-    if (user.isActive) {
+    if (user.twoFactorEnabled) {
         throw new BadRequestError("This staff member has already completed account setup.");
     }
     const staffEmail = user.email;

@@ -8,6 +8,24 @@ import { z } from "zod";
  * request Host header). They are used to build every emailed link so that a
  * real invite email always contains a valid absolute URL.
  */
+/**
+ * Environment booleans arrive as strings. `z.coerce.boolean()` uses
+ * `Boolean(value)`, which turns "false" and "0" into `true` — the opposite of
+ * what operators expect. Parse the common spellings explicitly instead.
+ */
+function parseBooleanEnv(value) {
+    if (typeof value === "boolean")
+        return value;
+    if (typeof value === "string") {
+        const normalised = value.trim().toLowerCase();
+        if (["true", "1", "yes", "on"].includes(normalised))
+            return true;
+        if (["false", "0", "no", "off", ""].includes(normalised))
+            return false;
+    }
+    return value;
+}
+const booleanFromEnv = z.preprocess(parseBooleanEnv, z.boolean());
 const envSchema = z.object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().positive().default(4000),
@@ -29,7 +47,7 @@ const envSchema = z.object({
     // ---- Text-to-ASL animation service (SignBridge) integration ----
     // The standalone SignBridge FastAPI service (signbridge-service) renders
     // the 2D signing MP4. These knobs gate and throttle that work.
-    SIGNBRIDGE_ENABLED: z.coerce.boolean().default(false),
+    SIGNBRIDGE_ENABLED: booleanFromEnv.default(false),
     SIGNBRIDGE_URL: z.string().default("http://127.0.0.1:8001"),
     // Shared secret sent as X-API-Key to the SignBridge service. Must match the
     // SignBridge service's SIGNBRIDGE_API_KEY. Optional for the phase-1 service,
@@ -170,7 +188,7 @@ function getConfig() {
         BOOTSTRAP_SETUP_TOKEN_TTL_MS: raw.BOOTSTRAP_SETUP_TOKEN_TTL_MS,
         // ---- Text-to-ASL animation service (SignBridge) ----
         signbridgeEnabled: raw.SIGNBRIDGE_ENABLED,
-        signbridgeUrl: raw.SIGNBRIDGE_URL,
+        signbridgeUrl: raw.SIGNBRIDGE_URL.trim().replace(/\/+$/, ""),
         signbridgeApiKey: raw.SIGNBRIDGE_API_KEY?.trim() || undefined,
         signbridgeTimeoutMs: raw.SIGNBRIDGE_TIMEOUT_MS,
         signbridgeMaxChars: raw.SIGNBRIDGE_MAX_CHARS,

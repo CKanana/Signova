@@ -22,10 +22,22 @@ export class ApiError extends Error {
     public code: string,
     message: string,
     public details?: unknown,
+    public retryAfterMs?: number,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** Read Retry-After from a 429 response (delay-seconds or HTTP-date). */
+function parseRetryAfter(res: Response): number | undefined {
+  const raw = res.headers.get("retry-after");
+  if (!raw) return undefined;
+  const seconds = Number(raw.trim());
+  if (Number.isFinite(seconds)) return Math.max(0, Math.round(seconds * 1000));
+  const date = Date.parse(raw);
+  if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
+  return undefined;
 }
 
 let authToken: string | null = null;
@@ -63,12 +75,24 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const data = await res.json().catch(() => null);
 
   if (!res.ok) {
-    const err = (data as { error?: { code?: string; message?: string; details?: unknown } })?.error;
+    const body = data as {
+      error?: { code?: string; message?: string; details?: unknown } | string;
+      retryAfterMs?: number;
+    } | null;
+    const err = typeof body?.error === "object" && body.error ? body.error : null;
+    const message =
+      err?.message ??
+      (typeof body?.error === "string"
+        ? body.error
+        : `Request failed (${res.status})`);
     throw new ApiError(
       res.status,
       err?.code ?? "UNKNOWN",
-      err?.message ?? `Request failed (${res.status})`,
+      message,
       err?.details,
+      typeof body?.retryAfterMs === "number"
+        ? body.retryAfterMs
+        : parseRetryAfter(res),
     );
   }
 

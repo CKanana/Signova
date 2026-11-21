@@ -8,6 +8,60 @@ import type { Types } from "mongoose";
 import type { Role, TellerStatus, AdminUserSummary } from "../../../../shared/types/translation.js";
 import { createInvitation } from "../services/invitationService.js";
 
+/** Admin API teller shape. The portal addresses counters by `id`. */
+export interface AdminTeller {
+  id: string;
+  /** Retained for older clients/tests that addressed counters by `_id`. */
+  _id: string;
+  organization: string;
+  name: string;
+  serviceLabel: string;
+  serviceDesk: string;
+  counterNumber: string;
+  pairingCode: string;
+  staffUser?: string;
+  status: TellerStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  organization?: string;
+  action: string;
+  actor: { id: string; name: string } | null;
+  target?: string | null;
+  ip?: string | null;
+  userAgent?: string | null;
+  meta?: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+function isValidObjectId(id: string): boolean {
+  return typeof id === "string" && /^[0-9a-fA-F]{24}$/.test(id);
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function serializeTeller(t: any): AdminTeller {
+  return {
+    id: t._id.toString(),
+    _id: t._id.toString(),
+    organization: t.organization.toString(),
+    name: t.name,
+    serviceLabel: t.serviceLabel ?? "",
+    serviceDesk: t.serviceDesk,
+    counterNumber: t.counterNumber,
+    pairingCode: t.pairingCode,
+    staffUser: t.staffUser ? t.staffUser.toString() : undefined,
+    status: t.status,
+    createdAt: t.createdAt ? new Date(t.createdAt).toISOString() : new Date().toISOString(),
+    updatedAt: t.updatedAt ? new Date(t.updatedAt).toISOString() : new Date().toISOString(),
+  };
+}
+
 /** Admin service — org-scoped queries and mutations. */
 export async function getOrganization(orgId: string | Types.ObjectId) {
   if (typeof orgId === "string" && !orgId.match(/^[0-9a-fA-F]{24}$/)) {
@@ -251,15 +305,36 @@ export async function recordAdminAudit(
   }
 }
 
-export async function listTellers(orgId: string | Types.ObjectId) {
-  const items = await Teller.find({ organization: orgId }).sort({ counterNumber: 1 });
-  return { items, total: items.length };
+export async function listTellers(
+  orgId: string | Types.ObjectId,
+  opts: {
+    page?: number;
+    pageSize?: number;
+    status?: TellerStatus;
+    search?: string;
+  } = {}
+): Promise<{ items: AdminTeller[]; total: number }> {
+  const filter: Record<string, unknown> = { organization: orgId };
+  if (opts.status) filter.status = opts.status;
+  if (opts.search) {
+    const q = new RegExp(escapeRegex(opts.search), "i");
+    filter.$or = [{ name: q }, { serviceDesk: q }, { counterNumber: q }, { pairingCode: q }];
+  }
+  const page = opts.page ?? 1;
+  const pageSize = opts.pageSize ?? 100;
+  const skip = (page > 0 ? page - 1 : 0) * pageSize;
+  const [docs, total] = await Promise.all([
+    Teller.find(filter).sort({ counterNumber: 1 }).skip(skip).limit(pageSize),
+    Teller.countDocuments(filter),
+  ]);
+  return { items: docs.map(serializeTeller), total };
 }
 
-export async function getTeller(orgId: string | Types.ObjectId, tellerId: string) {
+export async function getTeller(orgId: string | Types.ObjectId, tellerId: string): Promise<AdminTeller> {
+  if (!isValidObjectId(tellerId)) throw new NotFoundError("Teller not found");
   const teller = await Teller.findOne({ _id: tellerId, organization: orgId });
   if (!teller) throw new NotFoundError("Teller not found");
-  return teller;
+  return serializeTeller(teller);
 }
 
 export async function createTeller(
@@ -274,7 +349,16 @@ export async function createTeller(
   },
   currentUserId: string,
   req: import("express").Request
-): Promise<import("mongoose").Document<unknown, {}, import("../../models/teller.js").ITeller>> {
+): Promise<AdminTeller> {
+  if (data.staffUser) {
+    if (!isValidObjectId(data.staffUser)) throw new NotFoundError("Staff user not found");
+    const staff = await User.findOne({
+      _id: data.staffUser,
+      organization: orgId,
+      role: { $in: ["STAFF", "ADMIN"] },
+    });
+    if (!staff) throw new NotFoundError("Staff user not found");
+  }
   const existing = await Teller.findOne({
     organization: orgId,
     pairingCode: data.pairingCode?.toUpperCase(),
@@ -286,7 +370,7 @@ export async function createTeller(
     organization: orgId,
   });
   await recordAdminAudit("TELLER_CREATE", orgId, currentUserId, teller._id.toString(), req);
-  return teller;
+  return serializeTeller(teller);
 }
 
 export async function updateTeller(
@@ -301,7 +385,8 @@ export async function updateTeller(
   }>,
   currentUserId: string,
   req: import("express").Request
-): Promise<import("mongoose").Document<unknown, {}, import("../../models/teller.js").ITeller>> {
+): Promise<AdminTeller> {
+  if (!isValidObjectId(tellerId)) throw new NotFoundError("Teller not found");
   const updateData: any = {};
   const unsetData: Record<string, 1> = {};
 
@@ -317,6 +402,13 @@ export async function updateTeller(
       // Explicit unassign — remove the field
       unsetData.staffUser = 1;
     } else {
+      if (!isValidObjectId(su)) throw new NotFoundError("Staff user not found");
+      const staff = await User.findOne({
+        _id: su,
+        organization: orgId,
+        role: { $in: ["STAFF", "ADMIN"] },
+      });
+      if (!staff) throw new NotFoundError("Staff user not found");
       updateData.staffUser = su;
     }
   }
@@ -332,7 +424,7 @@ export async function updateTeller(
   );
   if (!teller) throw new NotFoundError("Teller not found");
   await recordAdminAudit("TELLER_UPDATE", orgId, currentUserId, teller._id.toString(), req);
-  return teller;
+  return serializeTeller(teller);
 }
 
 export async function setTellerStatus(
@@ -341,7 +433,8 @@ export async function setTellerStatus(
   status: TellerStatus,
   currentUserId: string,
   req: import("express").Request
-): Promise<import("mongoose").Document<unknown, {}, import("../../models/teller.js").ITeller>> {
+): Promise<AdminTeller> {
+  if (!isValidObjectId(tellerId)) throw new NotFoundError("Teller not found");
   const current = await Teller.findOne({ _id: tellerId, organization: orgId });
   if (!current) throw new NotFoundError("Teller not found");
 
@@ -376,7 +469,7 @@ export async function setTellerStatus(
   );
   if (!teller) throw new NotFoundError("Teller not found");
   await recordAdminAudit(`TELLER_${status}`, orgId, currentUserId, teller._id.toString(), req);
-  return teller;
+  return serializeTeller(teller);
 }
 
 export async function assignStaffToTeller(
@@ -385,7 +478,8 @@ export async function assignStaffToTeller(
   staffUserId: string | null | undefined,
   currentUserId: string,
   req: import("express").Request
-): Promise<import("mongoose").Document<unknown, {}, import("../../models/teller.js").ITeller>> {
+): Promise<AdminTeller> {
+  if (!isValidObjectId(tellerId)) throw new NotFoundError("Teller not found");
   const teller = await Teller.findOne({ _id: tellerId, organization: orgId });
   if (!teller) throw new NotFoundError("Teller not found");
 
@@ -498,17 +592,51 @@ export async function listAuditLogs(
     action?: string;
     actor?: string;
     target?: string;
+    from?: string;
+    to?: string;
     page?: number;
     pageSize?: number;
   }
-): Promise<{ items: import("mongoose").Document<unknown, {}, import("../../models/auditLog.js").IAuditLog>[]; total: number }> {
+): Promise<{ items: AdminAuditEntry[]; total: number }> {
   const filter: Record<string, unknown> = { organization: orgId };
   if (opts.action) filter.action = opts.action;
   if (opts.actor) filter.actor = opts.actor;
   if (opts.target) filter.target = opts.target;
-  const [items, total] = await Promise.all([
-    AuditLog.find(filter).sort({ at: -1 }).limit(opts.pageSize ?? 100),
+  if (opts.from || opts.to) {
+    const range: Record<string, Date> = {};
+    if (opts.from) range.$gte = new Date(opts.from);
+    if (opts.to) range.$lte = new Date(opts.to);
+    filter.at = range;
+  }
+  const page = opts.page ?? 1;
+  const pageSize = opts.pageSize ?? 100;
+  const skip = (page > 0 ? page - 1 : 0) * pageSize;
+  const [docs, total] = await Promise.all([
+    AuditLog.find(filter)
+      .populate("actor", "name")
+      .sort({ at: -1 })
+      .skip(skip)
+      .limit(pageSize),
     AuditLog.countDocuments(filter),
   ]);
+  const items: AdminAuditEntry[] = docs.map((log: any) => {
+    const actor = log.actor;
+    const hasActor = actor && typeof actor === "object" && actor._id;
+    return {
+      id: log._id.toString(),
+      organization: log.organization ? log.organization.toString() : undefined,
+      action: log.action,
+      actor: hasActor
+        ? { id: actor._id.toString(), name: actor.name ?? "Unknown user" }
+        : actor
+          ? { id: actor.toString(), name: "Unknown user" }
+          : null,
+      target: log.target ?? null,
+      ip: log.ip ?? null,
+      userAgent: log.userAgent ?? null,
+      meta: log.meta ?? null,
+      createdAt: (log.at ?? new Date()).toISOString(),
+    };
+  });
   return { items, total };
 }

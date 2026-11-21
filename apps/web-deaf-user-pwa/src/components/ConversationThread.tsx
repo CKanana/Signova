@@ -47,7 +47,7 @@ function ReplayChip({
   animation,
   onReplay,
 }: {
-  animation: { status: "pending" | "ready" | "failed" | "skipped"; url: string | null; error: string | null } | null;
+  animation: { status: "pending" | "retry" | "ready" | "failed" | "skipped"; url: string | null; error: string | null } | null;
   onReplay?: () => void;
 }) {
   const [pendingRetry, setPendingRetry] = useState(false);
@@ -93,7 +93,7 @@ interface ThreadRowProps {
     id: string;
     sender: "staff" | "user";
     text: string;
-    animation?: { status: "pending" | "ready" | "failed" | "skipped"; url: string | null; durationMs: number | null; requestedAt: string | null; readyAt: string | null; error: string | null; } | null;
+    animation?: { status: "pending" | "retry" | "ready" | "failed" | "skipped"; url: string | null; durationMs: number | null; requestedAt: string | null; readyAt: string | null; error: string | null; } | null;
   };
   isStaff: boolean;
   showLabel: boolean;

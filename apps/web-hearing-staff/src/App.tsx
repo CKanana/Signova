@@ -9,6 +9,7 @@ import { SessionPage } from "./pages/SessionPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { LoadingState } from "./components/ui/States";
+import { StaffOnboarding } from "./components/StaffOnboarding";
 import { Button } from "./components/ui/Button";
 import { Badge, tellerBadge } from "./components/ui/Badge";
 import { IconDashboard, IconMessage, IconHistory, IconSettings } from "./components/ui/Icons";
@@ -177,6 +178,8 @@ function StaffProtectedShell() {
           {activeSessionId ? "A communication session is active." : "No active session."}
         </span>
       </AppShell>
+
+      <StaffOnboarding />
 
       {/* Logout confirmation dialog */}
       {showLogoutConfirm && (

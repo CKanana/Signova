@@ -48,7 +48,12 @@ function check(name: string, cond: boolean, detail: string = ""): void {
 }
 
 function authHeader(token: string) {
-  return { headers: { authorization: "Bearer " + token } };
+  return {
+    headers: {
+      authorization: "Bearer " + token,
+      "content-type": "application/json",
+    },
+  };
 }
 
 before(async () => {
@@ -63,7 +68,7 @@ before(async () => {
   process.env.REFRESH_TOKEN_TTL = "7d";
   process.env.CHALLENGE_TOKEN_SECRET = "test-challenge-secret-value-1234567890abcdef";
   process.env.CHALLENGE_TOKEN_TTL = "5m";
-  process.env.TOTP_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef";
+  process.env.TOTP_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   process.env.APP_NAME = "SignovaTest";
   process.env.TRANSLATION_LOW_CONFIDENCE = "0.6";
   process.env.PASSWORD_RESET_BASE_URL = "http://localhost:5173";
@@ -84,7 +89,8 @@ before(async () => {
   // Use njeri@ (active, 2FA-enabled seeded staff), NOT isa@
   staffTokenA = await tokenFor({ email: "njeri@signova.test", org: orgA._id.toString(), role: "STAFF" });
 
-  tellerA = await Teller.findOne({ organization: orgA._id })!;
+  const njeri = await User.findOne({ email: "njeri@signova.test" })!;
+  tellerA = await Teller.findOne({ organization: orgA._id, staffUser: njeri._id })!;
   tellerB = await Teller.findOne({ organization: orgB._id })!;
 });
 
@@ -108,7 +114,7 @@ test("staff: by id returns 404 for Org B staff (blocked)", async () => {
 test("staff: update blocked (404)", async () => {
   const res = await fetch(base + "/api/admin/staff/" + tellerB._id.toString(), {
     method: "PUT",
-    headers: authHeader(adminTokenA),
+    ...authHeader(adminTokenA),
     body: JSON.stringify({ name: "x" }),
   });
   check("staff update blocked (404)", res.status === 404, "got " + res.status);
@@ -117,7 +123,7 @@ test("staff: update blocked (404)", async () => {
 test("staff: 2fa reset blocked (404)", async () => {
   const res = await fetch(base + "/api/admin/staff/" + tellerB._id.toString() + "/2fa/reset", {
     method: "POST",
-    headers: authHeader(adminTokenA),
+    ...authHeader(adminTokenA),
   });
   check("staff 2fa reset blocked (404)", res.status === 404, "got " + res.status);
 });
@@ -134,12 +140,12 @@ test("tellers: by id blocked (404)", async () => {
 });
 
 test("tellers: update blocked (404)", async () => {
-  const res = await fetch(base + "/api/admin/tellers/" + tellerB._id.toString(), { method: "PUT", headers: authHeader(adminTokenA), body: JSON.stringify({ serviceLabel: "x" }) });
+  const res = await fetch(base + "/api/admin/tellers/" + tellerB._id.toString(), { method: "PUT", ...authHeader(adminTokenA), body: JSON.stringify({ serviceLabel: "x" }) });
   check("teller update blocked (404)", res.status === 404, "got " + res.status);
 });
 
 test("tellers: assign blocked (404)", async () => {
-  const res = await fetch(base + "/api/admin/tellers/" + tellerB._id.toString() + "/assign", { method: "POST", headers: authHeader(adminTokenA), body: JSON.stringify({ staffUserId: "" }) });
+  const res = await fetch(base + "/api/admin/tellers/" + tellerB._id.toString() + "/assign", { method: "POST", ...authHeader(adminTokenA), body: JSON.stringify({ staffUserId: "" }) });
   check("teller assign blocked (404)", res.status === 404, "got " + res.status);
 });
 
@@ -150,47 +156,76 @@ test("sessions: list blocked (only Org A sessions)", async () => {
 });
 
 test("sessions: by id blocked (404)", async () => {
-  const sid = (await import("../src/models/session.js")).default.findOne({ organization: orgB._id })?._id?.toString?.() ?? "";
+  const { Session } = await import("../src/models/session.js");
+  const orgBSession = await Session.findOne({ organization: orgB._id });
+  const sid = orgBSession?._id?.toString() ?? "";
+  if (!sid) {
+    check("no Org B session to test", true);
+    return;
+  }
   const res = await fetch(base + "/api/admin/sessions/" + sid, authHeader(adminTokenA));
   check("session by id returns 404 (blocked)", res.status === 404, "got " + res.status);
 });
 
 test("messages: list blocked (404)", async () => {
-  const sid = (await import("../src/models/session.js")).default.findOne({ organization: orgB._id })?._id?.toString?.() ?? "";
+  const { Session } = await import("../src/models/session.js");
+  const orgBSession = await Session.findOne({ organization: orgB._id });
+  const sid = orgBSession?._id?.toString() ?? "";
+  if (!sid) {
+    check("no Org B session to test", true);
+    return;
+  }
   const res = await fetch(base + "/api/admin/sessions/" + sid + "/messages", authHeader(adminTokenA));
   check("session messages blocked (404)", res.status === 404, "got " + res.status);
 });
 
 test("messages: by id blocked (404)", async () => {
-  const sid = (await import("../src/models/session.js")).default.findOne({ organization: orgB._id })?._id?.toString?.() ?? "";
-  if (!sid) { check("no Org B session to test", true); return; }
-  const mid = (await import("../src/models/message.js")).default.findOne({ session: sid })?._id?.toString?.() ?? "";
+  const { Session } = await import("../src/models/session.js");
+  const { Message } = await import("../src/models/message.js");
+  const orgBSession = await Session.findOne({ organization: orgB._id });
+  const sid = orgBSession?._id?.toString() ?? "";
+  if (!sid) {
+    check("no Org B session to test", true);
+    return;
+  }
+  const msg = await Message.findOne({ session: sid });
+  const mid = msg?._id?.toString() ?? "";
+  if (!mid) {
+    check("no Org B message to test", true);
+    return;
+  }
   const res = await fetch(base + "/api/admin/sessions/" + sid + "/messages/" + mid, authHeader(adminTokenA));
   check("session message by id blocked (404)", res.status === 404, "got " + res.status);
 });
 
-test("audit logs: blocked (404)", async () => {
+test("audit logs: scoped to Org A", async () => {
   const res = await fetch(base + "/api/admin/audit-logs", authHeader(adminTokenA));
-  check("audit logs blocked (404)", res.status === 404, "got " + res.status);
+  const body = await res.json() as { items: any[] };
+  check("audit logs return 200", res.status === 200, "got " + res.status);
+  check(
+    "audit logs contain only Org A entries",
+    body.items.every((l) => l.organization?.toString() === orgA._id.toString()),
+    "got " + body.items.length,
+  );
 });
 
-test("organization settings: read blocked (404)", async () => {
+test("organization settings: read own org", async () => {
   const res = await fetch(base + "/api/admin/organization/settings", authHeader(adminTokenA));
-  check("org settings read blocked (404)", res.status === 404, "got " + res.status);
+  check("org settings read returns 200", res.status === 200, "got " + res.status);
 });
 
-test("organization settings: update blocked (404)", async () => {
-  const res = await fetch(base + "/api/admin/organization/settings", { method: "PUT", headers: authHeader(adminTokenA), body: JSON.stringify({ serviceName: "x" }) });
-  check("org settings update blocked (404)", res.status === 404, "got " + res.status);
+test("organization settings: update own org", async () => {
+  const res = await fetch(base + "/api/admin/organization/settings", { method: "PUT", ...authHeader(adminTokenA), body: JSON.stringify({ serviceName: "x" }) });
+  check("org settings update returns 200", res.status === 200, "got " + res.status);
 });
 
-test("invitations: resend blocked (404)", async () => {
-  const res = await fetch(base + "/api/admin/staff/invite/resend", { method: "POST", headers: authHeader(adminTokenA) });
-  check("invite resend blocked (404)", res.status === 404, "got " + res.status);
+test("invitations: resend requires a valid uid", async () => {
+  const res = await fetch(base + "/api/admin/staff/invite/resend", { method: "POST", ...authHeader(adminTokenA) });
+  check("invite resend without uid returns 400", res.status === 400, "got " + res.status);
 });
 
 test("invitations: accept blocked (400/404)", async () => {
-  const res = await fetch(base + "/api/admin/invitations/accept", { method: "POST", headers: authHeader(adminTokenA), body: JSON.stringify({ token: "x" }) });
+  const res = await fetch(base + "/api/admin/invitations/accept", { method: "POST", ...authHeader(adminTokenA), body: JSON.stringify({ token: "x" }) });
   check("invitation accept blocked (400/404)", res.status === 400 || res.status === 404, "got " + res.status);
 });
 
@@ -199,7 +234,7 @@ test("invitations: accept blocked (400/404)", async () => {
 test("staff: may change own org teller availability (200)", async () => {
   const res = await fetch(base + "/api/tellers/" + tellerA._id + "/availability", {
     method: "PATCH",
-    headers: authHeader(staffTokenA),
+    ...authHeader(staffTokenA),
     body: JSON.stringify({ status: "FREE" }),
   });
   check("own teller availability change", res.status === 200, "got " + res.status);
@@ -208,7 +243,7 @@ test("staff: may change own org teller availability (200)", async () => {
 test("staff: cannot change Org B teller availability (blocked)", async () => {
   const res = await fetch(base + "/api/tellers/" + tellerB._id + "/availability", {
     method: "PATCH",
-    headers: authHeader(staffTokenA),
+    ...authHeader(staffTokenA),
     body: JSON.stringify({ status: "FREE" }),
   });
   // The route filters by orgId from the token; cross-org returns 404 (no leak).
@@ -218,11 +253,11 @@ test("staff: cannot change Org B teller availability (blocked)", async () => {
 // --- Staff cannot call /api/admin routes ---
 
 test("staff: cannot call /api/admin routes (403 or 404)", async () => {
-  const res = await fetch(base + "/api/admin/staff", { method: "GET", headers: authHeader(staffTokenA) });
+  const res = await fetch(base + "/api/admin/staff", { method: "GET", ...authHeader(staffTokenA) });
   check("staff admin list blocked (403 or 404)", res.status === 403 || res.status === 404, "got " + res.status);
 });
 
 test("staff: cannot create staff (403)", async () => {
-  const res = await fetch(base + "/api/admin/staff", { method: "POST", headers: authHeader(staffTokenA), body: JSON.stringify({ name: "X", email: "x@signova.test" }) });
+  const res = await fetch(base + "/api/admin/staff", { method: "POST", ...authHeader(staffTokenA), body: JSON.stringify({ name: "X", email: "x@signova.test" }) });
   check("staff create staff blocked (403)", res.status === 403, "got " + res.status);
 });

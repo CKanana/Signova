@@ -77,10 +77,25 @@ export const getMessagePoseHandler = async (req, res) => {
     }
     catch (err) {
         if (err instanceof PoseServiceError) {
-            res.status(err.status).json({ error: err.message });
+            if (err.retryAfterMs !== undefined) {
+                res.setHeader("Retry-After", String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))));
+            }
+            const code = err.status === 429
+                ? "SIGNBRIDGE_RATE_LIMITED"
+                : err.status === 503
+                    ? "SIGNBRIDGE_UNAVAILABLE"
+                    : err.status === 504
+                        ? "SIGNBRIDGE_TIMEOUT"
+                        : "SIGNBRIDGE_ERROR";
+            res.status(err.status).json({
+                error: { code, message: err.message },
+                retryAfterMs: err.retryAfterMs ?? null,
+            });
             return;
         }
-        res.status(500).json({ error: "Could not prepare the 2D sign" });
+        res.status(500).json({
+            error: { code: "POSE_ERROR", message: "Could not prepare the 2D sign" },
+        });
     }
 };
 export const sendMessageHandler = [

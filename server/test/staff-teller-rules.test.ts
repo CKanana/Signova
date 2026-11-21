@@ -17,7 +17,7 @@ import { test, before, after } from "node:test";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import http from "node:http";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID as uuidv4 } from "node:crypto";
 import { authenticator } from "otplib";
 import { User } from "../src/models/user.js";
 import { Teller } from "../src/models/teller.js";
@@ -42,7 +42,10 @@ function check(name: string, cond: boolean, detail = ""): void {
 }
 
 function authHeader(token: string): any {
-  return { headers: { authorization: "Bearer " + token } };
+  return {
+    authorization: "Bearer " + token,
+    "content-type": "application/json",
+  };
 }
 
 async function login(email: string, password: string) {
@@ -82,7 +85,7 @@ before(async () => {
   process.env.REFRESH_TOKEN_TTL = "7d";
   process.env.CHALLENGE_TOKEN_SECRET = "test-challenge-secret-value-1234567890abcdef";
   process.env.CHALLENGE_TOKEN_TTL = "5m";
-  process.env.TOTP_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef";
+  process.env.TOTP_ENCRYPTION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   process.env.APP_NAME = "SignovaTest";
   process.env.TRANSLATION_LOW_CONFIDENCE = "0.6";
 
@@ -211,19 +214,18 @@ test("staff: cannot call /api/admin routes (denied)", async () => {
   const staffToken = staffLogin.accessToken!;
 
   const r1 = await fetch(base + "/api/admin/overview", { method: "GET", headers: authHeader(staffToken) });
-  check("admin: GET /overview denied (401 for non-admin)", r1.status === 401, "got " + r1.status);
+  check("admin: GET /overview denied (403 for non-admin)", r1.status === 403, "got " + r1.status);
 
   const r2 = await fetch(base + "/api/admin/tellers", { method: "GET", headers: authHeader(staffToken) });
-  check("admin: GET /tellers denied (401 for non-admin)", r2.status === 401, "got " + r2.status);
+  check("admin: GET /tellers denied (403 for non-admin)", r2.status === 403, "got " + r2.status);
 
   const r3 = await fetch(base + "/api/admin/staff", { method: "GET", headers: authHeader(staffToken) });
-  check("admin: GET /staff denied (401 for non-admin)", r3.status === 401, "got " + r3.status);
+  check("admin: GET /staff denied (403 for non-admin)", r3.status === 403, "got " + r3.status);
 });
 
-// ===== (d) staff may change another teller's availability (real finding:
-//      route lacks role + org scoping) =====
+// ===== (d) staff may NOT change another teller's availability =====
 
-test("staff: another teller availability change NOT denied (permission gap)", async () => {
+test("staff: another teller availability change is denied", async () => {
   const thisEmail = "home.staff.d." + uuidv4() + "@signova.test";
   const staffUser = await User.create({
     organization: orgAId,
@@ -257,13 +259,13 @@ test("staff: another teller availability change NOT denied (permission gap)", as
   const statusAfter = await Teller.findById(tellerB._id).select("status");
 
   check(
-    "PATCH another teller availability returns 200 (not denied)",
-    res.status === 200,
+    "PATCH another teller availability is denied (403 or 404)",
+    res.status === 403 || res.status === 404,
     "got " + res.status
   );
   check(
-    "tellerB status changed to BUSY (role gap - see phase-5 plan finding)",
-    statusAfter?.status === "BUSY",
+    "tellerB status unchanged",
+    statusAfter?.status === statusBefore?.status,
     "before=" + statusBefore?.status + " after=" + statusAfter?.status
   );
 });

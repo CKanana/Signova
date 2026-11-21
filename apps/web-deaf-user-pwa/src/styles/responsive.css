@@ -1,0 +1,352 @@
+/*
+ * Responsive layout for the Deaf-user PWA.
+ *
+ * Screens use inline styles for their visual treatment, so this file owns only
+ * layout/density adjustments at breakpoints. Values that need to beat an inline
+ * style use !important deliberately and are grouped by screen.
+ */
+
+/* --------------------------------------------------------------------------
+   Shared app chrome
+   -------------------------------------------------------------------------- */
+
+.pwa-screen {
+  min-height: 100dvh;
+}
+
+.pwa-brand-name {
+  min-width: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Method selection
+   -------------------------------------------------------------------------- */
+
+.pwa-method-grid {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.pwa-method-card {
+  height: 100%;
+}
+
+.pwa-method-copy {
+  display: block !important;
+}
+
+@media (min-width: 760px) {
+  .pwa-method-content {
+    gap: 18px !important;
+    max-width: 1040px !important;
+  }
+
+  .pwa-method-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 24px;
+  }
+
+  .pwa-method-main {
+    padding-top: 24px !important;
+    padding-bottom: 24px !important;
+  }
+
+  .pwa-method-media {
+    height: 200px !important;
+  }
+
+  .pwa-method-body {
+    padding: 20px 22px !important;
+  }
+
+  .pwa-method-title {
+    font-size: 22px !important;
+    line-height: 1.3 !important;
+  }
+
+  .pwa-method-desc {
+    font-size: 15px !important;
+    line-height: 1.5 !important;
+  }
+
+  /* Use the wider canvas for teller cards instead of one narrow column. */
+  .pwa-teller-content {
+    max-width: 900px !important;
+  }
+
+  .pwa-teller-list {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .pwa-teller-footer-inner {
+    max-width: 900px !important;
+  }
+}
+
+/* Laptop / landscape screens shorter than a tall desktop: keep both method
+   cards and their buttons above the fold. */
+@media (min-width: 760px) and (max-height: 840px) {
+  .pwa-method-main {
+    padding-top: 14px !important;
+    padding-bottom: 14px !important;
+  }
+
+  .pwa-method-content {
+    gap: 12px !important;
+  }
+
+  .pwa-method-eyebrow-row {
+    margin-bottom: 0 !important;
+  }
+
+  .pwa-method-heading {
+    font-size: 34px !important;
+    line-height: 1.2 !important;
+  }
+
+  .pwa-method-subtitle {
+    margin-top: 0 !important;
+    font-size: 15px !important;
+    line-height: 1.45 !important;
+  }
+
+  .pwa-method-media {
+    height: 150px !important;
+  }
+
+  .pwa-method-body {
+    padding: 16px 18px !important;
+  }
+
+  .pwa-method-title {
+    font-size: 20px !important;
+  }
+
+  .pwa-method-desc {
+    font-size: 14px !important;
+  }
+
+  .pwa-method-action {
+    margin-top: 12px !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Phone density — installed app and mobile browsers
+   -------------------------------------------------------------------------- */
+
+@media (max-width: 640px) {
+  /* Compact top bar across screens. */
+  .pwa-header {
+    padding: calc(6px + env(safe-area-inset-top)) 12px !important;
+    gap: 8px !important;
+  }
+
+  .pwa-brand-logo {
+    width: 30px !important;
+  }
+
+  .pwa-brand-name {
+    font-size: 15px !important;
+  }
+
+  .pwa-brand-code {
+    font-size: 11px !important;
+  }
+
+  .pwa-header-actions {
+    gap: 6px !important;
+  }
+
+  .pwa-icon-button {
+    width: 38px !important;
+    height: 38px !important;
+    border-radius: 10px !important;
+  }
+
+  .pwa-main {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom)) !important;
+  }
+
+  /* Welcome: native bottom sheet — image above, thumb-reachable actions. */
+  .pwa-welcome-main {
+    align-items: flex-end !important;
+    padding: 0 !important;
+  }
+
+  .pwa-welcome-content {
+    max-width: none !important;
+    width: 100% !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+    padding: 22px 18px calc(22px + env(safe-area-inset-bottom));
+    text-align: left !important;
+    background: linear-gradient(180deg, rgba(255, 248, 220, 0.9), #fff8dc 26%);
+    border-radius: 26px 26px 0 0;
+    box-shadow: 0 -18px 42px rgba(59, 26, 110, 0.18);
+    backdrop-filter: blur(12px);
+  }
+
+  .pwa-welcome-eyebrow,
+  .pwa-welcome-tagline {
+    display: none !important;
+  }
+
+  .pwa-welcome-heading {
+    margin-bottom: 2px !important;
+    font-size: 27px !important;
+    line-height: 1.18 !important;
+  }
+
+  .pwa-welcome-body {
+    margin-bottom: 10px !important;
+    font-size: 15px !important;
+    line-height: 1.5 !important;
+    color: var(--text-2) !important;
+  }
+
+  .pwa-welcome-actions {
+    gap: 10px !important;
+  }
+
+  .pwa-welcome-actions .sn-button {
+    min-height: 46px;
+    padding: 10px 16px !important;
+    font-size: 15px !important;
+  }
+
+  /* Method: keep both options visible without scrolling. */
+  .pwa-method-main {
+    padding-top: calc(12px + env(safe-area-inset-top)) !important;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+  }
+
+  .pwa-method-content {
+    gap: 10px !important;
+  }
+
+  .pwa-method-eyebrow-row,
+  .pwa-method-subtitle,
+  .pwa-method-footer {
+    display: none !important;
+  }
+
+  .pwa-method-heading {
+    max-width: none !important;
+    font-size: 22px !important;
+    line-height: 1.25 !important;
+    text-align: left !important;
+  }
+
+  .pwa-method-grid {
+    gap: 10px;
+  }
+
+  .pwa-method-media {
+    height: 104px !important;
+  }
+
+  .pwa-method-body {
+    padding: 12px 13px 13px !important;
+  }
+
+  .pwa-method-icon {
+    width: 36px !important;
+    height: 36px !important;
+    border-radius: 10px !important;
+  }
+
+  .pwa-method-icon img {
+    width: 20px !important;
+    height: 20px !important;
+  }
+
+  .pwa-method-copy {
+    margin-top: 8px !important;
+  }
+
+  .pwa-method-title {
+    margin-bottom: 2px !important;
+    font-size: 17px !important;
+    line-height: 1.25 !important;
+  }
+
+  .pwa-method-desc {
+    font-size: 12.5px !important;
+    line-height: 1.4 !important;
+  }
+
+  .pwa-method-action {
+    margin-top: 10px !important;
+  }
+
+  .pwa-method-action .sn-button {
+    min-height: 42px;
+    padding: 9px 12px !important;
+    font-size: 13px !important;
+  }
+
+  /* Teller selection */
+  .pwa-teller-main {
+    padding-top: calc(12px + env(safe-area-inset-top)) !important;
+    padding-bottom: 12px !important;
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+
+  .pwa-teller-content {
+    gap: 10px !important;
+  }
+
+  .pwa-teller-intro {
+    margin-bottom: 0 !important;
+  }
+
+  .pwa-teller-title {
+    margin: 2px 0 2px !important;
+    font-size: 22px !important;
+  }
+
+  .pwa-teller-subtitle {
+    display: none !important;
+  }
+
+  .pwa-teller-card {
+    padding: 12px !important;
+    gap: 10px !important;
+  }
+
+  .pwa-teller-avatar {
+    width: 44px !important;
+    height: 44px !important;
+    font-size: 15px !important;
+  }
+
+  .pwa-teller-footer {
+    padding: calc(10px + env(safe-area-inset-bottom)) 12px calc(10px + env(safe-area-inset-bottom)) !important;
+  }
+
+  .pwa-teller-footer-inner {
+    gap: 0 !important;
+  }
+
+  .pwa-teller-footer-selection {
+    display: none !important;
+  }
+
+  .pwa-teller-footer .sn-button {
+    min-height: 46px;
+    padding: 10px 14px !important;
+    font-size: 15px !important;
+  }
+
+  .pwa-teller-hint {
+    display: none !important;
+  }
+}

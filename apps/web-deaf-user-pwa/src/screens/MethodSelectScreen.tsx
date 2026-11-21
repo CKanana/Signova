@@ -22,23 +22,25 @@ export function MethodSelectScreen() {
   };
 
   return (
-    <div style={styles.container}>
+    <div className="pwa-screen pwa-method" style={styles.container}>
       {/* Header — solid purple bar, reversed logo, hospital name (white). */}
-      <header style={styles.header}>
+      <header className="pwa-header" style={styles.header}>
         <img
           src="/assets/signova-logo-horizontal-light.png"
           alt="Signova"
+          className="pwa-brand-logo"
           style={styles.brandLogo}
         />
-        <div style={styles.brandText}>
-          <span style={styles.brandName}>{orgName}</span>
-          <span style={styles.brandCode}>{orgShort}</span>
+        <div className="pwa-brand-text" style={styles.brandText}>
+          <span className="pwa-brand-name" style={styles.brandName}>{orgName}</span>
+          <span className="pwa-brand-code" style={styles.brandCode}>{orgShort}</span>
         </div>
-        <div style={styles.headerActions}>
+        <div className="pwa-header-actions" style={styles.headerActions}>
           <button
             type="button"
             aria-label="Accessibility settings"
             onClick={() => goToStep("settings")}
+            className="pwa-icon-button"
             style={styles.iconButton}
           >
             <svg width="20" height="20" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -51,6 +53,7 @@ export function MethodSelectScreen() {
             type="button"
             aria-label="Help and guidance"
             onClick={() => goToStep("help")}
+            className="pwa-icon-button"
             style={styles.iconButton}
           >
             <svg width="20" height="20" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -62,23 +65,24 @@ export function MethodSelectScreen() {
         </div>
       </header>
 
-      <main style={styles.main}>
-        <div style={styles.content}>
-          <div style={styles.eyebrowRow}>
+      <main className="pwa-main pwa-method-main" style={styles.main}>
+        <div className="pwa-method-content" style={styles.content}>
+          <div className="pwa-method-eyebrow-row" style={styles.eyebrowRow}>
             <div style={styles.eyebrowRule} />
             <span style={styles.eyebrow}>Choose your communication method</span>
             <div style={styles.eyebrowRule} />
           </div>
 
-          <h1 style={styles.heading}>Choose how you'd like to communicate</h1>
+          <h1 className="pwa-method-heading" style={styles.heading}>Choose how you'd like to communicate</h1>
 
-          <p style={styles.subtitle}>
+          <p className="pwa-method-subtitle" style={styles.subtitle}>
             Every conversation deserves to be understood. Choose the communication method that works best for you.
           </p>
 
-          <div style={styles.cardsContainer}>
+          <div className="pwa-method-grid" style={styles.cardsContainer}>
             {/* Card 1 — Sign Language */}
             <article
+              className="pwa-method-card"
               style={mergeStyles(
                 styles.card,
                 styles.signCard,
@@ -92,20 +96,20 @@ export function MethodSelectScreen() {
               onMouseEnter={() => setHoveredCard("sign")}
               onMouseLeave={() => setHoveredCard(null)}
             >
-              <div style={mergeStyles(styles.cardImagePanel, styles.signImagePanel)}>
+              <div className="pwa-method-media" style={mergeStyles(styles.cardImagePanel, styles.signImagePanel)}>
                 <img src="/assets/kenyan-deaf-user-signing.jpg" alt="Person signing in sign language" style={styles.cardImage} />
               </div>
-              <div style={mergeStyles(styles.cardBody, styles.signBody)}>
-                <div style={mergeStyles(styles.iconTile, styles.signIconTile)}>
+              <div className="pwa-method-body" style={mergeStyles(styles.cardBody, styles.signBody)}>
+                <div className="pwa-method-icon" style={mergeStyles(styles.iconTile, styles.signIconTile)}>
                   <img src="/assets/signova-badge-circular.png" alt="Sign Language" style={styles.cardIcon} />
                 </div>
-                <div style={mergeStyles(styles.cardCopy, styles.signCopy)}>
-                  <span style={mergeStyles(styles.cardTitle, styles.signTitle)}>Sign Language</span>
-                  <span style={mergeStyles(styles.cardDescription, styles.signDescription)}>
+                <div className="pwa-method-copy" style={mergeStyles(styles.cardCopy, styles.signCopy)}>
+                  <span className="pwa-method-title" style={mergeStyles(styles.cardTitle, styles.signTitle)}>Sign Language</span>
+                  <span className="pwa-method-desc" style={mergeStyles(styles.cardDescription, styles.signDescription)}>
                     Communicate using sign language with on-device sign recognition.
                   </span>
                 </div>
-                <div style={mergeStyles(styles.cardAction, styles.signAction)}>
+                <div className="pwa-method-action" style={mergeStyles(styles.cardAction, styles.signAction)}>
                   <TouchButton
                     variant="primary"
                     size="touch"
@@ -121,6 +125,7 @@ export function MethodSelectScreen() {
 
             {/* Card 2 — Text Communication */}
             <article
+              className="pwa-method-card"
               style={mergeStyles(
                 styles.card,
                 styles.textCard,
@@ -134,20 +139,20 @@ export function MethodSelectScreen() {
               onMouseEnter={() => setHoveredCard("text")}
               onMouseLeave={() => setHoveredCard(null)}
             >
-              <div style={mergeStyles(styles.cardImagePanel, styles.textImagePanel)}>
+              <div className="pwa-method-media" style={mergeStyles(styles.cardImagePanel, styles.textImagePanel)}>
                 <img src="/assets/text-card-keyboard.png" alt="Text message on a phone" style={styles.cardImage} />
               </div>
-              <div style={mergeStyles(styles.cardBody, styles.textBody)}>
-                <div style={mergeStyles(styles.iconTile, styles.textIconTile)}>
+              <div className="pwa-method-body" style={mergeStyles(styles.cardBody, styles.textBody)}>
+                <div className="pwa-method-icon" style={mergeStyles(styles.iconTile, styles.textIconTile)}>
                   <img src="/assets/signova-badge-circular.png" alt="Text" style={styles.cardIcon} />
                 </div>
-                <div style={mergeStyles(styles.cardCopy, styles.textCopy)}>
-                  <span style={mergeStyles(styles.cardTitle, styles.textTitle)}>Text Communication</span>
-                  <span style={mergeStyles(styles.cardDescription, styles.textDescription)}>
+                <div className="pwa-method-copy" style={mergeStyles(styles.cardCopy, styles.textCopy)}>
+                  <span className="pwa-method-title" style={mergeStyles(styles.cardTitle, styles.textTitle)}>Text Communication</span>
+                  <span className="pwa-method-desc" style={mergeStyles(styles.cardDescription, styles.textDescription)}>
                     Type your message and communicate directly with a service teller.
                   </span>
                 </div>
-                <div style={mergeStyles(styles.cardAction, styles.textAction)}>
+                <div className="pwa-method-action" style={mergeStyles(styles.cardAction, styles.textAction)}>
                   <TouchButton
                     variant="primary"
                     size="touch"
@@ -162,7 +167,7 @@ export function MethodSelectScreen() {
             </article>
           </div>
 
-          <div style={styles.footer}>
+          <div className="pwa-method-footer" style={styles.footer}>
             <div style={styles.footerPromise}>
               <div style={styles.footerMark}>
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -380,7 +385,7 @@ const styles = {
   cardCopy: {
     width: "100%",
     marginTop: 14,
-    display: "contents",
+    display: "block",
   } as React.CSSProperties,
   signCopy: {} as React.CSSProperties,
   textCopy: {} as React.CSSProperties,
