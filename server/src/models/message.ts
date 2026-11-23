@@ -1,6 +1,7 @@
 import mongoose, { Schema } from "mongoose";
 import type { Model } from "mongoose";
 import type { MessageSender } from "../../../shared/types/translation.js";
+import type { SignPoseSequence } from "../../../shared/types/signPose.js";
 
 /**
  * Animation object attached to a message when the text-to-ASL animation
@@ -36,6 +37,12 @@ export interface IMessage {
   timestamp: Date;
   /** Animation attachment for this message (Phase 2). Nullable for old docs. */
   animation: IAnimation | null;
+  /**
+   * Cached 2D pose sequence for the message. Persisted so a Render instance
+   * that slept does not call SignBridge again for the same message.
+   * `select: false` keeps this potentially large payload out of history lists.
+   */
+  pose?: SignPoseSequence | null;
   toJSON(): Record<string, unknown>;
   save(): Promise<IMessage>;
 }
@@ -68,6 +75,8 @@ const messageSchema = new Schema<IMessage>(
     timestamp: { type: Date, default: () => new Date() },
     /** Animation attachment for this message (Phase 2). Nullable for old docs. */
     animation: { type: animationSchema, default: null },
+    /** Cached SignBridge pose sequence. Hidden from normal queries. */
+    pose: { type: Schema.Types.Mixed, default: null, select: false },
   },
   { timestamps: false },
 );

@@ -1,4 +1,5 @@
 import { config } from "../config/env.js";
+import { Message } from "../models/message.js";
 import type { SignPoseSequence } from "../../../shared/types/signPose.js";
 
 export class PoseServiceError extends Error {
@@ -12,23 +13,61 @@ export class PoseServiceError extends Error {
   }
 }
 
-const CACHE_LIMIT = 64;
-/** Total attempts per request. Deliberately small: retrying more makes a
- * rate-limited upstream worse, not better. */
-const MAX_ATTEMPTS = 2;
-/** Do not hold an HTTP request open for longer than this waiting on a
- * Retry-After value; return 429/503 so the client can retry later instead. */
-const MAX_INLINE_RETRY_MS = 8_000;
-const BASE_BACKOFF_MS = 1_500;
-/** Used when a 429 has no Retry-After header, so bursts cannot hammer it. */
+/** Result of a pose lookup: either the sequence or a pending/retry signal. */
+export type PoseLookup =
+  | { status: "ready"; pose: SignPoseSequence }
+  | { status: "pending"; retryAfterMs: number };
+
+const CACHE_LIMIT = 128;
+/** Call counters are only used for diagnostics; keep the map bounded. */
+const CALL_COUNT_LIMIT = 500;
+
+/** One inline upstream call per request. Rate-limited calls are retried in
+ * the background so the browser gets a fast 202 instead of a 429 burst. */
+const MAX_BACKGROUND_ATTEMPTS = 8;
+const BASE_BACKOFF_MS = 2_000;
+const MAX_BACKOFF_MS = 60_000;
+/** Used when a 429 has no Retry-After header or retryAfterMs body field. */
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 2_000;
+/** Time reported to clients while a background attempt is in flight. */
+const RUNNING_RETRY_MS = 1_000;
 
 const cache = new Map<string, SignPoseSequence>();
 const inFlight = new Map<string, Promise<SignPoseSequence>>();
+const callCounts = new Map<string, number>();
+
+interface RetryState {
+  messageId: string;
+  text: string;
+  attempts: number;
+  nextAttemptAt: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  running: boolean;
+}
+
+/** Messages waiting on a background retry, keyed by `message:<id>`. A new
+ * /pose request for the same message returns 202 without calling upstream. */
+const retryStates = new Map<string, RetryState>();
 
 /** While SignBridge is rate-limiting us, fail fast with the same cooldown
  * instead of sending another request for every message/caller. */
 let upstreamBlockedUntil = 0;
+
+/**
+ * Serialise upstream calls. SignBridge rate-limits aggressively; allowing a
+ * burst of chat messages to fan out in parallel is what keeps the limiter
+ * active. Concurrency 1 is deliberate for the 2D pose endpoint.
+ */
+let upstreamChain: Promise<unknown> = Promise.resolve();
+
+function withUpstreamSlot<T>(task: () => Promise<T>): Promise<T> {
+  const run = upstreamChain.then(
+    () => task(),
+    () => task(),
+  );
+  upstreamChain = run.catch(() => undefined);
+  return run;
+}
 
 function rateLimitRemainingMs(): number | undefined {
   const remaining = upstreamBlockedUntil - Date.now();
@@ -50,6 +89,16 @@ function remember(key: string, pose: SignPoseSequence): void {
     if (oldestKey) cache.delete(oldestKey);
   }
   cache.set(key, pose);
+}
+
+function nextCallCount(messageId: string): number {
+  if (callCounts.size >= CALL_COUNT_LIMIT && !callCounts.has(messageId)) {
+    const oldest = callCounts.keys().next().value;
+    if (oldest) callCounts.delete(oldest);
+  }
+  const count = (callCounts.get(messageId) ?? 0) + 1;
+  callCounts.set(messageId, count);
+  return count;
 }
 
 function validatePose(data: unknown): SignPoseSequence {
@@ -82,11 +131,54 @@ function parseRetryAfter(value: string | null): number | undefined {
   return undefined;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function clampWait(ms: number): number {
+  return Math.min(Math.max(ms, 250), MAX_BACKOFF_MS);
 }
 
-async function requestPose(text: string): Promise<SignPoseSequence> {
+/** Keep retry timers from holding a test/CLI process open. */
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  (timer as unknown as { unref?: () => void }).unref?.();
+}
+
+function backoffMs(attempt: number, retryAfterMs?: number): number {
+  const base =
+    retryAfterMs ?? BASE_BACKOFF_MS * 2 ** Math.max(0, attempt - 1);
+  const jitter = Math.floor(Math.random() * Math.min(500, base * 0.2));
+  return clampWait(base + jitter);
+}
+
+function pendingResult(state: RetryState): PoseLookup {
+  const remaining = state.running
+    ? RUNNING_RETRY_MS
+    : Math.max(250, state.nextAttemptAt - Date.now());
+  return { status: "pending", retryAfterMs: clampWait(remaining) };
+}
+
+async function persistPose(
+  messageId: string,
+  pose: SignPoseSequence,
+): Promise<void> {
+  try {
+    // Mixed field, selected only by the pose route. Persisting here means a
+    // restarted/slept Render instance serves the pose without calling
+    // SignBridge again.
+    await (Message as any).updateOne(
+      { _id: messageId },
+      { $set: { pose } },
+    );
+  } catch (err) {
+    // Never fail a successful pose because the cache write failed.
+    console.error(
+      `[pose] could not persist pose for message ${messageId}:`,
+      (err as Error).message,
+    );
+  }
+}
+
+async function requestPose(
+  messageId: string,
+  text: string,
+): Promise<SignPoseSequence> {
   const blockedFor = rateLimitRemainingMs();
   if (blockedFor !== undefined) {
     const seconds = Math.max(1, Math.ceil(blockedFor / 1000));
@@ -96,6 +188,13 @@ async function requestPose(text: string): Promise<SignPoseSequence> {
       blockedFor,
     );
   }
+
+  const callNumber = nextCallCount(messageId);
+  // Per-message diagnostics: one line per real upstream call. If this number
+  // grows for the same message, caching/single-flight is not working.
+  console.info(
+    `[pose] SignBridge call #${callNumber} for message ${messageId}`,
+  );
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.signbridgeTimeoutMs);
@@ -113,16 +212,32 @@ async function requestPose(text: string): Promise<SignPoseSequence> {
     });
 
     if (!res.ok) {
-      const retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
+      const headerRetryMs = parseRetryAfter(res.headers.get("retry-after"));
       const body = (await res.json().catch(() => null)) as {
         error?: string;
         detail?: string;
+        retryAfterMs?: number;
+        retry_after?: number;
       } | null;
+      const bodyRetryMs =
+        typeof body?.retryAfterMs === "number"
+          ? body.retryAfterMs
+          : typeof body?.retry_after === "number"
+            ? body.retry_after * 1000
+            : undefined;
+      const retryAfterMs = headerRetryMs ?? bodyRetryMs;
       const detail = body?.detail ?? body?.error ?? `SignBridge returned ${res.status}`;
 
       if (res.status === 429) {
-        const effectiveRetryMs = retryAfterMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS;
-        upstreamBlockedUntil = Date.now() + effectiveRetryMs;
+        const effectiveRetryMs = Math.max(
+          retryAfterMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS,
+          250,
+        );
+        // Never shorten an existing cooldown.
+        upstreamBlockedUntil = Math.max(
+          upstreamBlockedUntil,
+          Date.now() + effectiveRetryMs,
+        );
         const seconds = Math.max(1, Math.ceil(effectiveRetryMs / 1000));
         throw new PoseServiceError(
           429,
@@ -162,7 +277,11 @@ async function requestPose(text: string): Promise<SignPoseSequence> {
   }
 }
 
-async function generatePose(text: string): Promise<SignPoseSequence> {
+/** One gated upstream attempt plus cache persistence. */
+async function generatePose(
+  messageId: string,
+  text: string,
+): Promise<SignPoseSequence> {
   if (!config.signbridgeEnabled) {
     throw new PoseServiceError(
       503,
@@ -170,68 +289,174 @@ async function generatePose(text: string): Promise<SignPoseSequence> {
     );
   }
 
-  let lastError: PoseServiceError | null = null;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    try {
-      return await requestPose(text);
-    } catch (err) {
-      if (!(err instanceof PoseServiceError)) throw err;
-      lastError = err;
-
-      const retryable = err.status === 429 || err.status === 503;
-      if (!retryable || attempt >= MAX_ATTEMPTS) throw err;
-
-      const waitMs =
-        err.retryAfterMs ?? BASE_BACKOFF_MS * 2 ** (attempt - 1);
-      // If the upstream asks for a long pause, stop holding the request and
-      // let the client show a pending/retry state with Retry-After.
-      if (waitMs > MAX_INLINE_RETRY_MS) throw err;
-
-      // Small jitter prevents a burst of clients retrying in lockstep.
-      await sleep(waitMs + Math.floor(Math.random() * 250));
-    }
-  }
-
-  throw lastError ?? new PoseServiceError(502, "The 2D signing service failed.");
+  const pose = await withUpstreamSlot(() => requestPose(messageId, text));
+  remember(messageKey(messageId), pose);
+  remember(textKey(text), pose);
+  await persistPose(messageId, pose);
+  return pose;
 }
 
+function scheduleUpstreamRetry(
+  messageId: string,
+  text: string,
+  attempt: number,
+  waitMs: number,
+): void {
+  const idKey = messageKey(messageId);
+  if (retryStates.has(idKey)) return;
+
+  const boundedWait = clampWait(waitMs);
+  const state: RetryState = {
+    messageId,
+    text,
+    attempts: attempt,
+    nextAttemptAt: Date.now() + boundedWait,
+    timer: null,
+    running: false,
+  };
+  const timer = setTimeout(() => {
+    void runScheduledRetry(state);
+  }, boundedWait);
+  state.timer = timer;
+  unrefTimer(timer);
+  retryStates.set(idKey, state);
+
+  console.warn(
+    `[pose] message ${messageId} rate-limited; background retry ${attempt} in ${boundedWait}ms`,
+  );
+}
+
+async function runScheduledRetry(state: RetryState): Promise<void> {
+  const idKey = messageKey(state.messageId);
+  if (retryStates.get(idKey) !== state) return;
+
+  state.running = true;
+  state.timer = null;
+  state.nextAttemptAt = Date.now() + RUNNING_RETRY_MS;
+
+  try {
+    await generatePose(state.messageId, state.text);
+    retryStates.delete(idKey);
+    console.info(
+      `[pose] background retry succeeded for message ${state.messageId} (attempt ${state.attempts})`,
+    );
+  } catch (err) {
+    if (retryStates.get(idKey) !== state) return;
+
+    const serviceError = err instanceof PoseServiceError ? err : null;
+    const retryable =
+      serviceError !== null &&
+      (serviceError.status === 429 || serviceError.status === 503);
+
+    if (retryable && state.attempts < MAX_BACKGROUND_ATTEMPTS) {
+      state.attempts += 1;
+      const waitMs = backoffMs(state.attempts, serviceError.retryAfterMs);
+      state.running = false;
+      state.nextAttemptAt = Date.now() + waitMs;
+      const timer = setTimeout(() => {
+        void runScheduledRetry(state);
+      }, waitMs);
+      state.timer = timer;
+      unrefTimer(timer);
+      console.warn(
+        `[pose] message ${state.messageId} retry ${state.attempts} in ${waitMs}ms (${serviceError.message})`,
+      );
+      return;
+    }
+
+    retryStates.delete(idKey);
+    console.error(
+      `[pose] background retry gave up for message ${state.messageId} after ${state.attempts} attempt(s):`,
+      serviceError?.message ?? (err as Error).message,
+    );
+  }
+}
+
+/**
+ * Return the pose for a message, or a pending signal while SignBridge is
+ * rate-limiting. `persistedPose` is the value already loaded from the message
+ * document, avoiding a second database read in the route handler.
+ */
 export async function getMessagePose(
   messageId: string,
   text: string,
-): Promise<SignPoseSequence> {
+  persistedPose?: SignPoseSequence | null,
+): Promise<PoseLookup> {
   const idKey = messageKey(messageId);
   const txtKey = textKey(text);
+
+  if (persistedPose) {
+    try {
+      const pose = validatePose(persistedPose);
+      remember(idKey, pose);
+      remember(txtKey, pose);
+      return { status: "ready", pose };
+    } catch {
+      // Corrupt/legacy cache entry: fall through and regenerate.
+    }
+  }
 
   const cached = cache.get(idKey) ?? cache.get(txtKey);
   if (cached) {
     remember(idKey, cached);
     remember(txtKey, cached);
-    return cached;
+    // A text-cache hit can come from a different message; persist it for this
+    // message too so a restarted instance never calls SignBridge again.
+    if (!persistedPose) void persistPose(messageId, cached);
+    return { status: "ready", pose: cached };
   }
+
+  // A background retry is already scheduled or running for this message.
+  // Do not call SignBridge again; tell the client when to poll.
+  const retryState = retryStates.get(idKey);
+  if (retryState) return pendingResult(retryState);
 
   // Single-flight: concurrent requests for the same message (or identical
   // text) share one SignBridge call instead of generating in parallel.
   const pending = inFlight.get(idKey) ?? inFlight.get(txtKey);
-  if (pending) return pending;
+  if (pending) {
+    try {
+      const pose = await pending;
+      if (!persistedPose) void persistPose(messageId, pose);
+      return { status: "ready", pose };
+    } catch (err) {
+      if (err instanceof PoseServiceError && err.status === 429) {
+        const waitMs = backoffMs(2, err.retryAfterMs);
+        scheduleUpstreamRetry(messageId, text, 2, waitMs);
+        return { status: "pending", retryAfterMs: waitMs };
+      }
+      throw err;
+    }
+  }
 
   let job: Promise<SignPoseSequence>;
-  job = generatePose(text)
-    .then((pose) => {
-      remember(idKey, pose);
-      remember(txtKey, pose);
-      return pose;
-    })
-    .finally(() => {
-      if (inFlight.get(idKey) === job) inFlight.delete(idKey);
-      if (inFlight.get(txtKey) === job) inFlight.delete(txtKey);
-    });
+  job = generatePose(messageId, text).finally(() => {
+    if (inFlight.get(idKey) === job) inFlight.delete(idKey);
+    if (inFlight.get(txtKey) === job) inFlight.delete(txtKey);
+  });
 
   inFlight.set(idKey, job);
   inFlight.set(txtKey, job);
-  return job;
+
+  try {
+    return { status: "ready", pose: await job };
+  } catch (err) {
+    if (err instanceof PoseServiceError && err.status === 429) {
+      const waitMs = backoffMs(2, err.retryAfterMs);
+      scheduleUpstreamRetry(messageId, text, 2, waitMs);
+      return { status: "pending", retryAfterMs: waitMs };
+    }
+    throw err;
+  }
 }
 
 export function clearPoseCache(): void {
+  for (const state of retryStates.values()) {
+    if (state.timer) clearTimeout(state.timer);
+  }
+  retryStates.clear();
   cache.clear();
   inFlight.clear();
+  callCounts.clear();
+  upstreamBlockedUntil = 0;
 }

@@ -102,8 +102,10 @@ interface StaffWorkspaceValue {
 
 const StaffWorkspaceContext = createContext<StaffWorkspaceValue | null>(null);
 
-/** Poll interval for detecting sessions ended from the other client. */
-const STATUS_POLL_MS = 4000;
+/** Poll interval for detecting sessions ended from the other client. Kept
+ * deliberately slow: sockets already deliver live state, and this poll only
+ * exists as a recovery path. */
+const STATUS_POLL_MS = 9000;
 
 export function StaffWorkspaceProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated } = useStaffAuth();

@@ -11,7 +11,7 @@ import {
 import { useSession } from "../../context/SessionContext";
 import { AnimationBlock } from "../AnimationBlock";
 import { SignovaAvatar } from "./SignovaAvatar";
-import { loadSignPose } from "./poseClient";
+import { loadSignPose, isAbortError } from "./poseClient";
 import { buildMappedFrames, getAvatarPoseAt } from "./poseMapping";
 import { usePosePlayback } from "./usePosePlayback";
 import type { Message } from "../../../../../shared/types/session";
@@ -42,6 +42,7 @@ export function SignovaAvatarPlayer({
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
     setRetryNotice(null);
@@ -54,11 +55,15 @@ export function SignovaAvatarPlayer({
     }
 
     loadSignPose(sessionId, message.id, {
-      onRetry: ({ attempt, waitMs }) => {
+      signal: controller.signal,
+      onRetry: ({ attempt, waitMs, maxAttempts }) => {
         if (cancelled) return;
         const seconds = Math.max(1, Math.ceil(waitMs / 1000));
         setRetryNotice(
-          `The signing service is busy. Retrying in ${seconds}s (attempt ${attempt + 1}).`,
+          `The signing service is busy. Retrying in ${seconds}s (attempt ${Math.min(
+            attempt + 1,
+            maxAttempts,
+          )} of ${maxAttempts}).`,
         );
       },
     })
@@ -72,7 +77,7 @@ export function SignovaAvatarPlayer({
         setPose(sequence);
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
+        if (cancelled || isAbortError(err)) return;
         setRetryNotice(null);
         setError(
           err instanceof Error
@@ -86,6 +91,9 @@ export function SignovaAvatarPlayer({
 
     return () => {
       cancelled = true;
+      // Stop this player's loop when it unmounts (including StrictMode's
+      // first mount). A shared job for another mounted player is unaffected.
+      controller.abort();
     };
   }, [sessionId, message.id, retryKey]);
 

@@ -29,3 +29,14 @@ export interface SignPoseSequence {
 export interface SignPoseResponse {
   pose: SignPoseSequence;
 }
+
+/**
+ * Returned with HTTP 202 while the backend waits out a SignBridge rate limit
+ * in the background. Clients should wait `retryAfterMs` and poll again.
+ */
+export interface SignPosePendingResponse {
+  status: "pending";
+  retryAfterMs: number;
+}
+
+export type SignPoseLookupResponse = SignPoseResponse | SignPosePendingResponse;

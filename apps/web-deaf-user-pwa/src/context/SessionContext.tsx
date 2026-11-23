@@ -567,7 +567,7 @@ const [accessibility, setAccessibility] = useState<AccessibilitySettings>(DEFAUL
   }, [sessionId, method, goToStep, initialiseLandmarker]);
 
   const waitingPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const WAITING_POLL_MS = 5000;
+  const WAITING_POLL_MS = 9000;
 
   const clearWaitingPoll = useCallback(() => {
     if (waitingPollRef.current) {

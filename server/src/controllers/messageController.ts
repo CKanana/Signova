@@ -83,10 +83,12 @@ export const getMessagePoseHandler = async (
     return;
   }
 
-  const message = (await (Message as any).findOne({
-    _id: messageId,
-    session: sessionId,
-  })) as IMessage | null;
+  const message = (await (Message as any)
+    .findOne({
+      _id: messageId,
+      session: sessionId,
+    })
+    .select("+pose")) as IMessage | null;
 
   if (!message) {
     res.status(404).json({ error: "Message not found" });
@@ -98,27 +100,50 @@ export const getMessagePoseHandler = async (
   }
 
   try {
-    const pose = await getMessagePose(messageId, message.text);
-    res.json({ pose });
+    const result = await getMessagePose(
+      messageId,
+      message.text,
+      message.pose ?? null,
+    );
+    if (result.status === "pending") {
+      // SignBridge is rate-limiting. Keep waiting server-side and ask the
+      // browser to poll, rather than forwarding a 429 burst.
+      res.setHeader(
+        "Retry-After",
+        String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))),
+      );
+      res.status(202).json({
+        status: "pending",
+        retryAfterMs: result.retryAfterMs,
+      });
+      return;
+    }
+    res.json({ pose: result.pose });
   } catch (err) {
     if (err instanceof PoseServiceError) {
+      if (err.status === 429) {
+        // Safety net: the service normally returns "pending" for 429, but if
+        // one slips through, never surface it to the client as a failure.
+        const retryAfterMs = err.retryAfterMs ?? 2_000;
+        res.setHeader(
+          "Retry-After",
+          String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
+        );
+        res.status(202).json({ status: "pending", retryAfterMs });
+        return;
+      }
       if (err.retryAfterMs !== undefined) {
         res.setHeader("Retry-After", String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))));
       }
-      if (err.status === 429) {
-        res.setHeader("X-Signova-RateLimit-Source", "signbridge");
-      }
       const code =
-        err.status === 429
-          ? "SIGNBRIDGE_RATE_LIMITED"
-          : err.status === 503
-            ? "SIGNBRIDGE_UNAVAILABLE"
-            : err.status === 504
-              ? "SIGNBRIDGE_TIMEOUT"
-              : "SIGNBRIDGE_ERROR";
+        err.status === 503
+          ? "SIGNBRIDGE_UNAVAILABLE"
+          : err.status === 504
+            ? "SIGNBRIDGE_TIMEOUT"
+            : "SIGNBRIDGE_ERROR";
       res.status(err.status).json({
         error: { code, message: err.message },
-        source: err.status === 429 ? "signbridge" : "pose",
+        source: "pose",
         retryAfterMs: err.retryAfterMs ?? null,
       });
       return;
