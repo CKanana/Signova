@@ -56,14 +56,15 @@ export function SignovaAvatarPlayer({
 
     loadSignPose(sessionId, message.id, {
       signal: controller.signal,
-      onRetry: ({ attempt, waitMs, maxAttempts }) => {
+      onRetry: ({ attempt, waitMs, maxAttempts, status }) => {
         if (cancelled) return;
         const seconds = Math.max(1, Math.ceil(waitMs / 1000));
+        const progress =
+          status === 202
+            ? `attempt ${attempt + 1}`
+            : `attempt ${Math.min(attempt + 1, maxAttempts)} of ${maxAttempts}`;
         setRetryNotice(
-          `The signing service is busy. Retrying in ${seconds}s (attempt ${Math.min(
-            attempt + 1,
-            maxAttempts,
-          )} of ${maxAttempts}).`,
+          `The signing service is busy. Retrying in ${seconds}s (${progress}).`,
         );
       },
     })

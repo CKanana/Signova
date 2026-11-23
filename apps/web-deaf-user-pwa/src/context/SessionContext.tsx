@@ -895,13 +895,19 @@ const [accessibility, setAccessibility] = useState<AccessibilitySettings>(DEFAUL
   useEffect(() => {
     if (bootstrapped.current) return;
     bootstrapped.current = true;
+    let hadStoredToken = false;
     try {
       const storedToken = localStorage.getItem("signova.accessToken");
-      if (storedToken) setAuthToken(storedToken);
+      if (storedToken) {
+        setAuthToken(storedToken);
+        hadStoredToken = true;
+      }
     } catch { /* localStorage unavailable */ }
     void loadOrganisation();
     void loadTellers();
-    void restoreCurrentSession();
+    // Without a token this endpoint would 401 ("Missing bearer token") on every
+    // fresh load. Only restore when there is a session credential to use.
+    if (hadStoredToken) void restoreCurrentSession();
   }, [loadOrganisation, loadTellers, restoreCurrentSession]);
 
   const value: SessionContextValue = {

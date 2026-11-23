@@ -2,9 +2,14 @@ import { ApiError, api } from "../../services/api";
 import type { SignPoseSequence } from "../../../../../shared/types/signPose";
 
 const CACHE_LIMIT = 24;
-/** Sequential retries for one message. Rate limits recover in seconds; a
- * larger burst from the UI only keeps the upstream limiter active. */
-const MAX_ATTEMPTS = 10;
+/** 429/503 retries. Sequential and bounded: a burst only keeps the upstream
+ * limiter active. */
+const MAX_ERROR_ATTEMPTS = 10;
+/** 202 means the server is already retrying in the background (for example
+ * during a Render cold start). Keep polling longer instead of abandoning a
+ * generation that is still in progress. */
+const MAX_PENDING_POLLS = 60;
+const MAX_TOTAL_WAIT_MS = 120_000;
 const BASE_RETRY_MS = 1_500;
 const MAX_WAIT_MS = 60_000;
 const MIN_WAIT_MS = 500;
@@ -112,29 +117,40 @@ async function fetchPose(
 ): Promise<SignPoseSequence> {
   let lastWaitMs = BASE_RETRY_MS;
   let lastStatus = 202;
+  let attempts = 0;
+  let errorAttempts = 0;
+  let pendingPolls = 0;
+  const deadline = Date.now() + MAX_TOTAL_WAIT_MS;
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+  while (Date.now() < deadline) {
+    attempts += 1;
     try {
       const result = await api.getMessagePose(sessionId, messageId);
       if ("pose" in result) return result.pose;
 
-      // HTTP 202: the backend is waiting out SignBridge's rate limit in the
-      // background. Poll at the interval it asks for; do not parallelise.
+      // HTTP 202: the backend is waiting out SignBridge's rate limit (or a
+      // cold start) in the background. Poll at the interval it asks for; do
+      // not parallelise.
       lastStatus = 202;
       lastWaitMs = clampWait(result.retryAfterMs);
+      pendingPolls += 1;
+      if (pendingPolls >= MAX_PENDING_POLLS) break;
     } catch (err) {
       if (!isTemporaryFailure(err)) throw err;
       lastStatus = err.status;
-      lastWaitMs = clampWait(err.retryAfterMs ?? backoffMs(attempt));
+      lastWaitMs = clampWait(err.retryAfterMs ?? backoffMs(attempts));
+      errorAttempts += 1;
+      if (errorAttempts >= MAX_ERROR_ATTEMPTS) break;
     }
 
-    if (attempt >= MAX_ATTEMPTS) break;
+    if (Date.now() + lastWaitMs >= deadline) break;
 
     notify({
-      attempt,
+      attempt: attempts,
       waitMs: lastWaitMs,
       status: lastStatus,
-      maxAttempts: MAX_ATTEMPTS,
+      maxAttempts:
+        lastStatus === 202 ? MAX_PENDING_POLLS : MAX_ERROR_ATTEMPTS,
     });
 
     const jitter = Math.floor(Math.random() * 250);
@@ -142,7 +158,7 @@ async function fetchPose(
   }
 
   throw new Error(
-    "The signing service is still busy after several retries. Please try again in a moment.",
+    "The signing service is taking longer than expected. Please try again in a moment.",
   );
 }
 

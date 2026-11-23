@@ -40,13 +40,28 @@ function parseRetryAfter(res: Response): number | undefined {
   return undefined;
 }
 
-let authToken: string | null = null;
+function readStoredToken(): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage.getItem("signova.accessToken");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Seed the in-memory token from storage at module load. Avatar/pose requests
+ * can start before the SessionProvider's bootstrap effect runs; without this
+ * they would go out without an Authorization header and get a 401.
+ */
+let authToken: string | null = readStoredToken();
 
 export function setAuthToken(token: string | null): void {
   authToken = token;
 }
 
 export function getAuthToken(): string | null {
+  if (!authToken) authToken = readStoredToken();
   return authToken;
 }
 
@@ -59,7 +74,10 @@ interface RequestOptions {
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const useAuth = opts.auth ?? true;
   const headers: Record<string, string> = { "content-type": "application/json" };
-  if (useAuth && authToken) headers.authorization = `Bearer ${authToken}`;
+  if (useAuth) {
+    const token = getAuthToken();
+    if (token) headers.authorization = `Bearer ${token}`;
+  }
 
   let res: Response;
   try {

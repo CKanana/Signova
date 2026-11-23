@@ -29,8 +29,10 @@ const BASE_BACKOFF_MS = 2_000;
 const MAX_BACKOFF_MS = 60_000;
 /** Used when a 429 has no Retry-After header or retryAfterMs body field. */
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 2_000;
-/** Time reported to clients while a background attempt is in flight. */
-const RUNNING_RETRY_MS = 1_000;
+/** Time reported to clients while a background attempt is in flight. Long
+ * enough to avoid hammering /pose during a Render cold start, short enough to
+ * pick up a completed generation quickly. */
+const RUNNING_RETRY_MS = 2_500;
 
 const cache = new Map<string, SignPoseSequence>();
 const inFlight = new Map<string, Promise<SignPoseSequence>>();
@@ -227,6 +229,27 @@ async function requestPose(
             : undefined;
       const retryAfterMs = headerRetryMs ?? bodyRetryMs;
       const detail = body?.detail ?? body?.error ?? `SignBridge returned ${res.status}`;
+
+      if (res.status !== 422) {
+        const rateLimitHeaders = [
+          "retry-after",
+          "ratelimit-limit",
+          "ratelimit-remaining",
+          "ratelimit-reset",
+          "x-ratelimit-limit",
+          "x-ratelimit-remaining",
+          "x-ratelimit-reset",
+        ]
+          .map((name) => {
+            const value = res.headers.get(name);
+            return value ? `${name}=${value}` : null;
+          })
+          .filter(Boolean)
+          .join(" ");
+        console.warn(
+          `[pose] SignBridge ${res.status} for message ${messageId} url=${baseUrl} detail=${detail}${rateLimitHeaders ? ` ${rateLimitHeaders}` : ""}`,
+        );
+      }
 
       if (res.status === 429) {
         const effectiveRetryMs = Math.max(
