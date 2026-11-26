@@ -37,6 +37,8 @@ export interface SignPoseResponse {
 export interface SignPosePendingResponse {
   status: "pending";
   retryAfterMs: number;
+  /** Why the server is still working. Useful for diagnosing a stuck client. */
+  reason?: "rate_limited" | "retrying";
 }
 
 export type SignPoseLookupResponse = SignPoseResponse | SignPosePendingResponse;

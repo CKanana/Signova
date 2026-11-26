@@ -1,5 +1,10 @@
 import { config } from "../config/env.js";
 import { Message } from "../models/message.js";
+import {
+  clearSignBridgeRateLimit,
+  noteSignBridgeRateLimit,
+  signBridgeCooldownMs,
+} from "./signbridgeGate.js";
 import type { SignPoseSequence } from "../../../shared/types/signPose.js";
 
 export class PoseServiceError extends Error {
@@ -16,7 +21,11 @@ export class PoseServiceError extends Error {
 /** Result of a pose lookup: either the sequence or a pending/retry signal. */
 export type PoseLookup =
   | { status: "ready"; pose: SignPoseSequence }
-  | { status: "pending"; retryAfterMs: number };
+  | {
+      status: "pending";
+      retryAfterMs: number;
+      reason: "rate_limited" | "retrying";
+    };
 
 const CACHE_LIMIT = 128;
 /** Call counters are only used for diagnostics; keep the map bounded. */
@@ -45,15 +54,12 @@ interface RetryState {
   nextAttemptAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   running: boolean;
+  reason: "rate_limited" | "retrying";
 }
 
 /** Messages waiting on a background retry, keyed by `message:<id>`. A new
  * /pose request for the same message returns 202 without calling upstream. */
 const retryStates = new Map<string, RetryState>();
-
-/** While SignBridge is rate-limiting us, fail fast with the same cooldown
- * instead of sending another request for every message/caller. */
-let upstreamBlockedUntil = 0;
 
 /**
  * Serialise upstream calls. SignBridge rate-limits aggressively; allowing a
@@ -69,11 +75,6 @@ function withUpstreamSlot<T>(task: () => Promise<T>): Promise<T> {
   );
   upstreamChain = run.catch(() => undefined);
   return run;
-}
-
-function rateLimitRemainingMs(): number | undefined {
-  const remaining = upstreamBlockedUntil - Date.now();
-  return remaining > 0 ? remaining : undefined;
 }
 
 function messageKey(messageId: string): string {
@@ -153,7 +154,11 @@ function pendingResult(state: RetryState): PoseLookup {
   const remaining = state.running
     ? RUNNING_RETRY_MS
     : Math.max(250, state.nextAttemptAt - Date.now());
-  return { status: "pending", retryAfterMs: clampWait(remaining) };
+  return {
+    status: "pending",
+    retryAfterMs: clampWait(remaining),
+    reason: state.reason,
+  };
 }
 
 async function persistPose(
@@ -181,7 +186,9 @@ async function requestPose(
   messageId: string,
   text: string,
 ): Promise<SignPoseSequence> {
-  const blockedFor = rateLimitRemainingMs();
+  // Shared with the MP4 queue: while SignBridge is rate-limiting either
+  // caller, fail fast instead of sending another request.
+  const blockedFor = signBridgeCooldownMs();
   if (blockedFor !== undefined) {
     const seconds = Math.max(1, Math.ceil(blockedFor / 1000));
     throw new PoseServiceError(
@@ -257,11 +264,7 @@ async function requestPose(
           retryAfterMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS,
           250,
         );
-        // Never shorten an existing cooldown.
-        upstreamBlockedUntil = Math.max(
-          upstreamBlockedUntil,
-          Date.now() + effectiveRetryMs,
-        );
+        noteSignBridgeRateLimit(effectiveRetryMs);
         const seconds = Math.max(1, Math.ceil(effectiveRetryMs / 1000));
         throw new PoseServiceError(
           429,
@@ -285,7 +288,7 @@ async function requestPose(
       throw new PoseServiceError(502, `The 2D signing service failed: ${detail}`);
     }
 
-    upstreamBlockedUntil = 0;
+    clearSignBridgeRateLimit();
     return validatePose(await res.json());
   } catch (err) {
     if (err instanceof PoseServiceError) throw err;
@@ -329,6 +332,7 @@ function scheduleUpstreamRetry(
   text: string,
   attempt: number,
   waitMs: number,
+  reason: "rate_limited" | "retrying",
 ): void {
   const idKey = messageKey(messageId);
   if (retryStates.has(idKey)) return;
@@ -341,6 +345,7 @@ function scheduleUpstreamRetry(
     nextAttemptAt: Date.now() + boundedWait,
     timer: null,
     running: false,
+    reason,
   };
   const timer = setTimeout(() => {
     void runScheduledRetry(state);
@@ -380,6 +385,8 @@ async function runScheduledRetry(state: RetryState): Promise<void> {
       state.attempts += 1;
       const waitMs = backoffMs(state.attempts, serviceError.retryAfterMs);
       state.running = false;
+      state.reason =
+        serviceError.status === 429 ? "rate_limited" : "retrying";
       state.nextAttemptAt = Date.now() + waitMs;
       const timer = setTimeout(() => {
         void runScheduledRetry(state);
@@ -450,8 +457,8 @@ export async function getMessagePose(
     } catch (err) {
       if (err instanceof PoseServiceError && err.status === 429) {
         const waitMs = backoffMs(2, err.retryAfterMs);
-        scheduleUpstreamRetry(messageId, text, 2, waitMs);
-        return { status: "pending", retryAfterMs: waitMs };
+        scheduleUpstreamRetry(messageId, text, 2, waitMs, "rate_limited");
+        return { status: "pending", retryAfterMs: waitMs, reason: "rate_limited" };
       }
       throw err;
     }
@@ -471,8 +478,8 @@ export async function getMessagePose(
   } catch (err) {
     if (err instanceof PoseServiceError && err.status === 429) {
       const waitMs = backoffMs(2, err.retryAfterMs);
-      scheduleUpstreamRetry(messageId, text, 2, waitMs);
-      return { status: "pending", retryAfterMs: waitMs };
+      scheduleUpstreamRetry(messageId, text, 2, waitMs, "rate_limited");
+      return { status: "pending", retryAfterMs: waitMs, reason: "rate_limited" };
     }
     throw err;
   }
@@ -486,5 +493,5 @@ export function clearPoseCache(): void {
   cache.clear();
   inFlight.clear();
   callCounts.clear();
-  upstreamBlockedUntil = 0;
+  clearSignBridgeRateLimit();
 }

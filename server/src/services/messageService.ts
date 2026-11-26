@@ -8,6 +8,7 @@ import type { IMessage } from "../models/message.js";
 import type { IAnimation } from "../models/message.js";
 import type { Model } from "mongoose";
 import { sessionRoom, S2C_MOBILE } from "../realtime/events.js";
+import { noteSignBridgeRateLimit, signBridgeCooldownMs } from "./signbridgeGate.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +38,10 @@ const Msg = Message as unknown as Model<IMessage>;
  */
 
 const signbridgeEnabled = config.signbridgeEnabled;
+/** MP4 rendering is opt-in. The PWA plays the 2D pose from /pose; rendering
+ * an MP4 for every message as well doubles SignBridge traffic and holds its
+ * render lock, which starves the pose requests. */
+const signbridgeVideoEnabled = signbridgeEnabled && config.signbridgeVideoEnabled;
 const signbridgeUrl = config.signbridgeUrl;
 const signbridgeApiKey = config.signbridgeApiKey;
 const signbridgeTimeoutMs = config.signbridgeTimeoutMs;
@@ -169,6 +174,7 @@ export function initialAnimation(sender: MessageSender, text: string): IAnimatio
   if (!trimmed) return skippedAnimation("empty");
   if (trimmed.length > ANIMATION_MAX_CHARS) return skippedAnimation("too_long");
   if (!signbridgeEnabled) return skippedAnimation("service_disabled");
+  if (!signbridgeVideoEnabled) return skippedAnimation("video_disabled");
   return animationSkeleton(null);
 }
 
@@ -371,34 +377,45 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
   let rateLimited = false;
   let retryAfterMs: number | undefined;
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ANIMATION_TIMEOUT_MS);
-    const headers: Record<string, string> = { "content-type": "application/json" };
-    if (signbridgeApiKey) headers["x-api-key"] = signbridgeApiKey;
-    const res = await fetch(`${ANIMATION_SERVICE_URL}/v1/animations`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ text }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+  const cooldownMs = signBridgeCooldownMs();
+  if (cooldownMs !== undefined) {
+    // SignBridge rate-limited a recent call (pose or video). Wait it out
+    // without spending another request.
+    rateLimited = true;
+    retryAfterMs = cooldownMs;
+    serviceError = "signbridge rate-limit cooldown";
+  } else {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), ANIMATION_TIMEOUT_MS);
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (signbridgeApiKey) headers["x-api-key"] = signbridgeApiKey;
+      const res = await fetch(`${ANIMATION_SERVICE_URL}/v1/animations`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
 
-    if (!res.ok) {
-      serviceError = `signbridge returned ${res.status}`;
-      if (res.status === 429) {
-        rateLimited = true;
-        retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
+      if (!res.ok) {
+        serviceError = `signbridge returned ${res.status}`;
+        if (res.status === 429) {
+          rateLimited = true;
+          retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
+          // Make the pose route back off too: same host, same limiter.
+          noteSignBridgeRateLimit(retryAfterMs ?? INITIAL_BACKOFF_MS);
+        }
+      } else if (res.headers.get("content-type")?.includes("video/mp4")) {
+        arrayBuffer = await res.arrayBuffer();
+        const raw = res.headers.get("X-SignBridge-Duration-Sec");
+        durationMs = raw ? Math.round(parseFloat(raw) * 1000) : null;
+      } else {
+        serviceError = `unexpected content type ${res.headers.get("content-type")}`;
       }
-    } else if (res.headers.get("content-type")?.includes("video/mp4")) {
-      arrayBuffer = await res.arrayBuffer();
-      const raw = res.headers.get("X-SignBridge-Duration-Sec");
-      durationMs = raw ? Math.round(parseFloat(raw) * 1000) : null;
-    } else {
-      serviceError = `unexpected content type ${res.headers.get("content-type")}`;
+    } catch (err) {
+      serviceError = (err as Error).message;
     }
-  } catch (err) {
-    serviceError = (err as Error).message;
   }
 
   if (arrayBuffer) {
@@ -479,9 +496,14 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
   processQueue();
 }
 
+/** Is per-message MP4 rendering switched on (SIGNBRIDGE_VIDEO_ENABLED)? */
+export function isVideoRenderingEnabled(): boolean {
+  return signbridgeVideoEnabled;
+}
+
 /** Enqueue a message for animation generation (non-blocking, fire-and-forget). */
 export function enqueueAnimationJob(messageId: string, sessionId: string, text: string): void {
-  if (!signbridgeEnabled) return;
+  if (!signbridgeVideoEnabled) return;
   if (!needsAnimation("STAFF", text)) return;
   // A message may be enqueued by the send flow, the startup requeue, and a
   // manual retry; only one generation job should ever be active per message.
@@ -498,6 +520,15 @@ export function enqueueAnimationJob(messageId: string, sessionId: string, text: 
  */
 export async function requeuePendingAnimations(): Promise<number> {
   if (!signbridgeEnabled) return 0;
+  if (!signbridgeVideoEnabled) {
+    // Video rendering was switched off: settle MP4 jobs left pending by an
+    // earlier deploy so clients stop waiting for a video that never comes.
+    await Msg.updateMany(
+      { sender: "STAFF", "animation.status": { $in: ["pending", "retry"] } },
+      { $set: { "animation.status": "skipped", "animation.error": "video_disabled" } },
+    ).exec();
+    return 0;
+  }
   const stuck = await Msg.find({
     sender: "STAFF",
     "animation.status": { $in: ["pending", "retry"] },
@@ -619,6 +650,9 @@ export async function probeAnimationService(): Promise<"up" | "down" | "disabled
 }
 
 export function startCircuitBreaker(): void {
+  // The circuit only gates MP4 jobs; do not poll SignBridge /health (and use
+  // its rate limit) when video rendering is off.
+  if (!signbridgeVideoEnabled) return;
   (async () => {
     const state = await probeAnimationService();
     if (state === "down") openCircuit();

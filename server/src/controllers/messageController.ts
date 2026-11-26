@@ -5,6 +5,7 @@ import {
   listMessages,
   sendMessage,
   enqueueAnimationJob,
+  isVideoRenderingEnabled,
   pruneOldVideos,
   resolveVideoPath,
 } from "../services/messageService.js";
@@ -115,6 +116,7 @@ export const getMessagePoseHandler = async (
       res.status(202).json({
         status: "pending",
         retryAfterMs: result.retryAfterMs,
+        reason: result.reason,
       });
       return;
     }
@@ -129,7 +131,11 @@ export const getMessagePoseHandler = async (
           "Retry-After",
           String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
         );
-        res.status(202).json({ status: "pending", retryAfterMs });
+        res.status(202).json({
+          status: "pending",
+          retryAfterMs,
+          reason: "rate_limited",
+        });
         return;
       }
       if (err.retryAfterMs !== undefined) {
@@ -314,6 +320,12 @@ export const retryAnimationHandler = async (req: Request, res: Response): Promis
     session: sessionId,
   })) as unknown as IMessage | null;
   if (!message) { res.status(404).json({ error: "Message not found" }); return; }
+
+  if (!isVideoRenderingEnabled()) {
+    // The 2D avatar uses /pose; no MP4 job would ever run for this message.
+    res.status(409).json({ error: "Video rendering is disabled; use the 2D pose instead." });
+    return;
+  }
 
   const a = message.animation as IAnimation | undefined;
   const retryable = !a || ["failed", "retry", "pending", "skipped"].includes(a?.status ?? "");

@@ -56,6 +56,10 @@ const envSchema = z.object({
   // The standalone SignBridge FastAPI service (signbridge-service) renders
   // the 2D signing MP4. These knobs gate and throttle that work.
   SIGNBRIDGE_ENABLED: booleanFromEnv.default(false),
+  // Also render the legacy MP4 per staff message. Off by default: the PWA
+  // plays the 2D pose (/pose) and the MP4 render competes with it for the
+  // same SignBridge rate limit and render lock.
+  SIGNBRIDGE_VIDEO_ENABLED: booleanFromEnv.default(false),
   SIGNBRIDGE_URL: z.string().default("http://127.0.0.1:8001"),
   // Shared secret sent as X-API-Key to the SignBridge service. Must match the
   // SignBridge service's SIGNBRIDGE_API_KEY. Optional for the phase-1 service,
@@ -158,6 +162,7 @@ function getConfig(): {
   };
   // ---- Text-to-ASL animation service (SignBridge) ----
   signbridgeEnabled: boolean;
+  signbridgeVideoEnabled: boolean;
   signbridgeUrl: string;
   signbridgeApiKey: string | undefined;
   signbridgeTimeoutMs: number;
@@ -252,6 +257,7 @@ function getConfig(): {
     BOOTSTRAP_SETUP_TOKEN_TTL_MS: raw.BOOTSTRAP_SETUP_TOKEN_TTL_MS,
     // ---- Text-to-ASL animation service (SignBridge) ----
     signbridgeEnabled: raw.SIGNBRIDGE_ENABLED,
+    signbridgeVideoEnabled: raw.SIGNBRIDGE_VIDEO_ENABLED,
     signbridgeUrl: raw.SIGNBRIDGE_URL.trim().replace(/\/+$/, ""),
     signbridgeApiKey: raw.SIGNBRIDGE_API_KEY?.trim() || undefined,
     signbridgeTimeoutMs: raw.SIGNBRIDGE_TIMEOUT_MS,
@@ -313,6 +319,7 @@ export const config = {
   get lowConfidenceThreshold(): number { return getConfig().lowConfidenceThreshold; },
   // ---- SignBridge animation service ----
   get signbridgeEnabled(): boolean { return getConfig().signbridgeEnabled; },
+  get signbridgeVideoEnabled(): boolean { return getConfig().signbridgeVideoEnabled; },
   get signbridgeUrl(): string { return getConfig().signbridgeUrl; },
   get signbridgeApiKey(): string | undefined { return getConfig().signbridgeApiKey; },
   get signbridgeTimeoutMs(): number { return getConfig().signbridgeTimeoutMs; },
