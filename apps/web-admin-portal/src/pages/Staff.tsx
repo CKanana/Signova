@@ -59,6 +59,20 @@ export function Staff() {
   const [resendErrors, setResendErrors] = useState<Record<string, string | null>>({});
   const [resendLoading, setResendLoading] = useState<Record<string, boolean>>({});
 
+  // Setup link to share manually when the invitation email could not be sent.
+  const [manualLink, setManualLink] = useState<{ name: string; email: string; url: string } | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  const copyManualLink = async () => {
+    if (!manualLink) return;
+    try {
+      await navigator.clipboard.writeText(manualLink.url);
+      setLinkCopied(true);
+    } catch {
+      toastError("Could not copy automatically. Select the link and copy it manually.");
+    }
+  };
+
   const loadStaff = async () => {
     setLoading(true);
     setError(null);
@@ -102,14 +116,16 @@ export function Staff() {
         phone: createPhone.trim() || undefined,
         role: createRole,
       });
-      // Only report success if the backend confirmed the invitation email was
-      // delivered. If sendMail failed (SMTP misconfigured), the backend returns a
-      // 400 and the account is rolled back, so we surface the real error instead
-      // of claiming "Invitation sent" when the user never received a link.
-      if (res.invitation) {
+      // If the email failed, the account is still saved and the backend
+      // returns the setup link so the admin can share it manually.
+      if (res.invitation?.emailSent === false && res.invitation.setupUrl) {
+        setLinkCopied(false);
+        setManualLink({ name: createName.trim(), email: createEmail.trim(), url: res.invitation.setupUrl });
+        warning(`Staff account created for ${createName}, but the invitation email could not be sent.`);
+      } else if (res.invitation) {
         success(`Staff account created for ${createName}. Invitation email sent.`);
       } else {
-        warning(`Staff account created for ${createName}. Invitation email could not be sent — SMTP may be down.`);
+        warning(`Staff account created for ${createName}. Invitation email could not be sent.`);
       }
       setIsCreateOpen(false);
       setCreateName("");
@@ -118,7 +134,6 @@ export function Staff() {
       setCreateRole("STAFF");
       loadStaff();
     } catch (err: any) {
-      // Backend already rolled back the account if the email failed; surface it.
       setCreateError(err?.message ?? "Failed to create staff member.");
     } finally {
       setCreateLoading(false);
@@ -154,10 +169,13 @@ export function Staff() {
     try {
       const { invitation } = await adminApi.resendInvitation(s.id);
       setPendingInvites((prev) => ({ ...prev, [s.id]: { invitationId: invitation.invitationId, expiresAt: invitation.expiresAt } }));
-      setStaff((prev) =>
-        prev.map((x) => (x.id === s.id ? { ...x } : x))
-      );
-      success(`Setup email resent to ${s.name}. Ask them to check their inbox (including spam).`);
+      if (invitation.emailSent === false && invitation.setupUrl) {
+        setLinkCopied(false);
+        setManualLink({ name: s.name, email: s.email ?? "", url: invitation.setupUrl });
+        warning(`The email to ${s.name} could not be sent. Share the setup link instead.`);
+      } else {
+        success(`Setup email resent to ${s.name}. Ask them to check their inbox (including spam).`);
+      }
     } catch (err: any) {
       // 404/400 => no pending invitation (already accepted or expired).
       setResendErrors((prev) => ({ ...prev, [s.id]: err?.message ?? "Not available for this staff member." }));
@@ -453,6 +471,39 @@ export function Staff() {
             </Select>
           </FormGroup>
         </form>
+      </Modal>
+
+      {/* Manual setup link (invitation email could not be sent) */}
+      <Modal
+        isOpen={!!manualLink}
+        onClose={() => setManualLink(null)}
+        title="Share the setup link"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setManualLink(null)}>
+              Done
+            </Button>
+            <Button variant="primary" onClick={copyManualLink}>
+              {linkCopied ? "Copied ✓" : "Copy setup link"}
+            </Button>
+          </>
+        }
+      >
+        {manualLink && (
+          <>
+            <Alert variant="warning">
+              The invitation email to {manualLink.email || manualLink.name} could not be sent. The account
+              is saved. Send this link to {manualLink.name} directly (for example by WhatsApp or SMS).
+            </Alert>
+            <FormGroup label="Setup link">
+              <Input type="text" readOnly value={manualLink.url} onFocus={(e) => e.currentTarget.select()} />
+            </FormGroup>
+            <p style={{ fontSize: "0.85rem", opacity: 0.8, margin: 0 }}>
+              Anyone with this link can set this account's password until it expires (48 hours), so share it
+              only with {manualLink.name}. Generating a new link with "Resend Setup Email" cancels this one.
+            </p>
+          </>
+        )}
       </Modal>
 
       {/* Consequential Action Confirmation */}

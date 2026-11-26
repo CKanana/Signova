@@ -81,6 +81,17 @@ const envSchema = z.object({
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_USER: z.string().optional(),
   SMTP_APP_PASSWORD: z.string().optional(),
+  // Gmail API (HTTPS) credentials. When all three are set, email is sent via
+  // the Gmail API instead of SMTP; Render blocks outbound SMTP ("Connection
+  // timeout") but allows HTTPS. The refresh token must belong to SMTP_USER
+  // (or MAIL_FROM) and carry the https://www.googleapis.com/auth/gmail.send
+  // scope.
+  GMAIL_CLIENT_ID: z.string().optional(),
+  GMAIL_CLIENT_SECRET: z.string().optional(),
+  GMAIL_REFRESH_TOKEN: z.string().optional(),
+  // Sender address shown on emails. Defaults to SMTP_USER.
+  MAIL_FROM: z.string().optional(),
+  MAIL_FROM_NAME: z.string().default("Signova"),
 
   // Base URL of the admin portal, used to build bootstrap setup links.
   // Must be a trusted value (never derived from the request Host header).
@@ -150,6 +161,9 @@ function getConfig(): {
     port: number;
     user: string | undefined;
     appPassword: string | undefined;
+    gmail: { clientId: string; clientSecret: string; refreshToken: string } | undefined;
+    from: string | undefined;
+    fromName: string;
   };
   adminPortalUrl: string;
   passwordResetBaseUrl: string;
@@ -249,6 +263,16 @@ function getConfig(): {
       port: raw.SMTP_PORT,
       user: raw.SMTP_USER?.trim(),
       appPassword: raw.SMTP_APP_PASSWORD ? raw.SMTP_APP_PASSWORD.replace(/\s+/g, "") : undefined,
+      gmail:
+        raw.GMAIL_CLIENT_ID?.trim() && raw.GMAIL_CLIENT_SECRET?.trim() && raw.GMAIL_REFRESH_TOKEN?.trim()
+          ? {
+              clientId: raw.GMAIL_CLIENT_ID.trim(),
+              clientSecret: raw.GMAIL_CLIENT_SECRET.trim(),
+              refreshToken: raw.GMAIL_REFRESH_TOKEN.trim(),
+            }
+          : undefined,
+      from: raw.MAIL_FROM?.trim() || raw.SMTP_USER?.trim() || undefined,
+      fromName: raw.MAIL_FROM_NAME.trim(),
     },
     adminPortalUrl: raw.ADMIN_PORTAL_URL.trim().replace(/\/+$/, ""),
     passwordResetBaseUrl: raw.PASSWORD_RESET_BASE_URL.trim().replace(/\/+$/, ""),
@@ -295,6 +319,9 @@ type SmtpConfig = {
   port: number;
   user: string | undefined;
   appPassword: string | undefined;
+  gmail: { clientId: string; clientSecret: string; refreshToken: string } | undefined;
+  from: string | undefined;
+  fromName: string;
 };
 
 type GoogleConfig = {

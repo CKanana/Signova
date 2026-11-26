@@ -2,7 +2,8 @@ import nodemailer, { type Transporter } from "nodemailer";
 import { config } from "../config/env.js";
 
 /** Email delivery for Signova (new-staff welcome + password reset + invitations).
- * Uses Gmail SMTP via Nodemailer. Credentials from env (SMTP_USER + SMTP_APP_PASSWORD).
+ * Uses the Gmail API over HTTPS when GMAIL_* is set (production: Render blocks
+ * SMTP), otherwise Gmail SMTP via Nodemailer (SMTP_USER + SMTP_APP_PASSWORD).
  * Nothing here is hardcoded, logged, or exposed to the frontend.
  */
 interface MailMessage {
@@ -20,8 +21,19 @@ export function setMailTransport(t: Transporter | null): void {
   overrideTransport = t;
 }
 
-/** True when SMTP credentials are configured. */
+/** Fail fast instead of nodemailer's 2-minute default when SMTP is blocked. */
+const SMTP_TIMEOUT_MS = 10_000;
+const GMAIL_TIMEOUT_MS = 15_000;
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
+
+function useGmailApi(): boolean {
+  return !overrideTransport && Boolean(config.smtp.gmail);
+}
+
+/** True when an email provider (Gmail API or SMTP) is configured. */
 export function isMailConfigured(): boolean {
+  if (config.smtp.gmail) return Boolean(config.smtp.from);
   return Boolean(config.smtp.user && config.smtp.appPassword);
 }
 
@@ -33,16 +45,100 @@ function getTransport(): Transporter {
     port: config.smtp.port,
     secure: false, // STARTTLS on 587
     auth: { user: config.smtp.user, pass: config.smtp.appPassword },
+    connectionTimeout: SMTP_TIMEOUT_MS,
+    greetingTimeout: SMTP_TIMEOUT_MS,
+    socketTimeout: SMTP_TIMEOUT_MS * 2,
   });
   return transporter;
+}
+
+/** Builds RFC 822 messages without opening any network connection. */
+const composer = nodemailer.createTransport({ streamTransport: true, buffer: true });
+
+let cachedAccessToken: { token: string; expiresAt: number } | null = null;
+
+/** Exchange the stored refresh token for a short-lived access token. */
+async function gmailAccessToken(signal: AbortSignal): Promise<string> {
+  if (cachedAccessToken && cachedAccessToken.expiresAt > Date.now() + 60_000) {
+    return cachedAccessToken.token;
+  }
+  const gmail = config.smtp.gmail!;
+  const res = await fetch(GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: gmail.clientId,
+      client_secret: gmail.clientSecret,
+      refresh_token: gmail.refreshToken,
+      grant_type: "refresh_token",
+    }),
+    signal,
+  });
+  const body = (await res.json().catch(() => null)) as
+    | { access_token?: string; expires_in?: number; error?: string; error_description?: string }
+    | null;
+  if (!res.ok || !body?.access_token) {
+    // "invalid_grant" usually means the refresh token was revoked or expired
+    // (OAuth apps left in "Testing" mode expire refresh tokens after 7 days).
+    throw new Error(`token refresh failed: ${res.status} ${body?.error ?? ""} ${body?.error_description ?? ""}`.trim());
+  }
+  cachedAccessToken = {
+    token: body.access_token,
+    expiresAt: Date.now() + (body.expires_in ?? 3600) * 1000,
+  };
+  return body.access_token;
+}
+
+/** Send through the Gmail API over HTTPS. Same Gmail account as SMTP, but
+ * works on hosts that block outbound SMTP (Render). */
+async function sendViaGmailApi(message: MailMessage): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GMAIL_TIMEOUT_MS);
+  try {
+    const built = await composer.sendMail({
+      from: { name: config.smtp.fromName, address: config.smtp.from! },
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+    });
+    const raw = Buffer.from(built.message as Buffer).toString("base64url");
+
+    const send = async (token: string) =>
+      fetch(GMAIL_SEND_URL, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ raw }),
+        signal: controller.signal,
+      });
+
+    let res = await send(await gmailAccessToken(controller.signal));
+    if (res.status === 401) {
+      // Cached token revoked early: refresh once and retry.
+      cachedAccessToken = null;
+      res = await send(await gmailAccessToken(controller.signal));
+    }
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      console.error(`[mail] Gmail API delivery failed: ${res.status} ${detail.slice(0, 300)}`);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error("[mail] Gmail API delivery failed:", (err as Error).message);
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Send a message. Returns true on success. Never throws. */
 export async function sendMail(message: MailMessage): Promise<boolean> {
   if (!overrideTransport && !isMailConfigured()) {
-    console.error("[mail] SMTP is not configured; skipping email delivery");
+    console.error("[mail] email is not configured (set GMAIL_* or SMTP_USER/SMTP_APP_PASSWORD); skipping delivery");
     return false;
   }
+  if (useGmailApi()) return sendViaGmailApi(message);
   try {
     const result = await getTransport().sendMail({
       from: config.smtp.user,

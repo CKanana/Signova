@@ -203,7 +203,7 @@ export const adminApi = {
   getStaff: (id: string) => request<{ staff: AdminUserSummary }>(`/api/admin/staff/${id}`),
 
   createStaff: (data: { name: string; email: string; phone?: string; role: Role }) =>
-    request<{ staff: AdminUserSummary; invitation: { id: string; name: string; email: string; role: Role; invitationId: string; expiresAt: string; invitedBy: string } | null }>(
+    request<{ staff: AdminUserSummary; invitation: { id: string; name: string; email: string; role: Role; invitationId: string; expiresAt: string; invitedBy: string; emailSent?: boolean; setupUrl?: string } | null }>(
       "/api/admin/staff",
       { method: "POST", body: data }
     ),
@@ -218,7 +218,7 @@ export const adminApi = {
     request<{ ok: boolean }>(`/api/admin/staff/${id}/2fa/reset`, { method: "POST" }),
 
   resendInvitation: (uid: string) =>
-    request<{ invitation: { id: string; name: string; email: string; role: Role; invitationId: string; expiresAt: string } }>(
+    request<{ invitation: { id: string; name: string; email: string; role: Role; invitationId: string; expiresAt: string; emailSent?: boolean; setupUrl?: string } }>(
       `/api/admin/staff/invite/resend`,
       { method: "POST", body: { uid } },
     ),

@@ -12,7 +12,8 @@ export function WelcomeScreen() {
 
   return (
     <div className="pwa-screen pwa-welcome" style={styles.container}>
-      {/* Blurred background image (restored original design). */}
+      {/* Full-bleed hero image. Kept sharp; the scrim (not a blur filter)
+          provides text contrast. */}
       <div style={styles.bgWrap}>
         <img src="/assets/kenyan-deaf-user-signing.jpg" alt="" style={styles.bgImage} />
         <div style={styles.bgScrim} />
@@ -131,14 +132,17 @@ const styles = {
     height: "100%",
     objectFit: "cover",
     objectPosition: "center",
-    filter: "blur(12px) brightness(0.75)",
-    transform: "scale(1.05)",
+    filter: "brightness(0.85) saturate(0.95)",
+    transform: "scale(1.01)",
   } as React.CSSProperties,
   bgScrim: {
     position: "absolute",
     inset: 0,
     zIndex: 1,
-    background: "linear-gradient(180deg, rgba(255, 248, 220, 0.30) 0%, rgba(255, 248, 220, 0.45) 100%)",
+    // A stronger wash in the middle keeps the purple/ink copy readable while
+    // leaving the edges of the photo visible and sharp.
+    background:
+      "radial-gradient(ellipse at center, rgba(255, 248, 220, 0.92) 0%, rgba(255, 248, 220, 0.72) 52%, rgba(255, 248, 220, 0.42) 100%)",
   } as React.CSSProperties,
   header: {
     background: "var(--purple-600)",

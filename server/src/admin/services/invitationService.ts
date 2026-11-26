@@ -34,6 +34,11 @@ export interface InvitationResult {
   expiresAt: Date;
   user?: any;
   invitation?: any;
+  /** False when the invitation was saved but the email could not be sent. */
+  emailSent: boolean;
+  /** Setup link, returned to the (admin-only) caller only when the email
+   * failed, so the admin can share it manually. */
+  setupUrl?: string;
 }
 
 export async function createInvitation(
@@ -83,6 +88,8 @@ export async function createInvitation(
 
   let user: any;
   let invitation: any;
+  let emailSent = false;
+  let invitationUrl = "";
 
   try {
     user = await User.create({
@@ -105,20 +112,20 @@ export async function createInvitation(
       expiresAt,
     });
 
-    const invitationUrl = buildInvitationUrl(rawToken);
+    invitationUrl = buildInvitationUrl(rawToken);
     const emailPayload = buildInvitationEmail(name, invitationUrl, expiresAt);
-    const sent = await sendMail({
+    emailSent = await sendMail({
       to: email,
       subject: emailPayload.subject,
       text: emailPayload.text,
       html: emailPayload.html,
     });
 
-    if (!sent) {
-      await User.deleteOne({ _id: user._id });
-      await Invitation.deleteOne({ _id: invitation._id });
+    if (!emailSent) {
+      // Keep the account and invitation: the admin gets the setup link to
+      // share manually, and "Resend" can retry the email later. Rolling back
+      // made it impossible to add staff while email delivery was down.
       await recordAudit({ action: "INVITE_EMAIL_FAILED", organization: String(orgId), actor: String(invitedBy), target: email, req });
-      throw new BadRequestError("Invitation email could not be sent. Please try again later.");
     }
   } catch (err) {
     const isRetryable =
@@ -150,6 +157,8 @@ export async function createInvitation(
     expiresAt: (invitation as { expiresAt: Date }).expiresAt,
     user,
     invitation,
+    emailSent,
+    setupUrl: emailSent ? undefined : invitationUrl,
   };
 }
 
@@ -277,13 +286,6 @@ export async function resendInvitation(
     throw new NotFoundError("No email address found for this staff member.");
   }
 
-  // Expire all existing invitations for this user (pending or otherwise active)
-  // so only the fresh token is valid going forward.
-  await Invitation.updateMany(
-    { organization: orgId, user: user._id, status: "pending" },
-    { $set: { status: "expired", expiresAt: new Date() } },
-  );
-
   const rawToken = randomToken(INVITE_TOKEN_BYTES);
   const tokenHash = hashToken(rawToken);
   const expiresAt = new Date(Date.now() + INVITE_EXPIRY_MS);
@@ -307,8 +309,16 @@ export async function resendInvitation(
     html: emailPayload.html,
   });
 
+  // Only the fresh token stays valid. Expire older invitations *after* the
+  // new one exists, and keep the new one even when the email fails: the
+  // admin receives its link below, so the staff member is never left
+  // without a working invitation.
+  await Invitation.updateMany(
+    { organization: orgId, user: user._id, status: "pending", _id: { $ne: newInvitation._id } },
+    { $set: { status: "expired", expiresAt: new Date() } },
+  );
+
   if (!sent) {
-    await Invitation.deleteOne({ _id: newInvitation._id });
     await recordAudit({
       action: "INVITE_EMAIL_FAILED",
       organization: String(orgId),
@@ -316,7 +326,16 @@ export async function resendInvitation(
       target: staffEmail,
       req,
     });
-    throw new BadRequestError("Invitation email could not be sent. Please try again later.");
+    return {
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      invitationId: newInvitation._id.toString(),
+      expiresAt: newInvitation.expiresAt,
+      emailSent: false,
+      setupUrl: invitationUrl,
+    };
   }
 
   await recordAudit({
@@ -335,6 +354,7 @@ export async function resendInvitation(
     role: user.role,
     invitationId: newInvitation._id.toString(),
     expiresAt: newInvitation.expiresAt,
+    emailSent: true,
   };
 }
 

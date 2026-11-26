@@ -136,6 +136,8 @@ export async function inviteStaffHandler(req: Request, res: Response): Promise<v
             role: invitation.role,
             invitationId: invitation.invitationId,
             expiresAt: invitation.expiresAt,
+            emailSent: invitation.emailSent,
+            setupUrl: invitation.setupUrl,
           }
         : null,
     });
