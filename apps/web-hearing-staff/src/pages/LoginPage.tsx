@@ -5,6 +5,7 @@ import { Button } from "../components/ui/Button";
 import { ErrorBanner } from "../components/ui/States";
 import { IconEye, IconMessage, IconShield } from "../components/ui/Icons";
 import brandIcon from "../assets/brand/signova-mark-purple.png";
+import { PASSWORD_HINT, passwordPolicyError } from "../services/passwordPolicy";
 import "../../../../shared/web-login/src/auth-layout.css";
 
 function isEmail(value: string) {
@@ -92,6 +93,9 @@ export function LoginScreen() {
   }, [sdkReady, loginWithGoogle]);
 
   useEffect(() => {
+    // Only password-reset links (/reset-password?token=...) open the reset
+    // screen. Invitation links (/invite?token=...) are handled by StaffSetup.
+    if (window.location.pathname !== "/reset-password") return;
     const token = new URLSearchParams(window.location.search).get("token");
     if (token) openResetFromUrl(token);
   }, [openResetFromUrl]);
@@ -171,8 +175,9 @@ export function LoginScreen() {
   async function handleReset(e: React.FormEvent) {
     e.preventDefault();
     setLocalError(null);
-    if (resetPassword.length < 10) {
-      setLocalError("Choose a password of at least 10 characters.");
+    const policyError = passwordPolicyError(resetPassword);
+    if (policyError) {
+      setLocalError(policyError);
       return;
     }
     if (resetPassword !== resetConfirm) {
@@ -416,7 +421,7 @@ export function LoginScreen() {
                       <IconEye concealed={resetVisible} />
                     </button>
                   </div>
-                  <span className="staff-field__hint">At least 10 characters.</span>
+                  <span className="staff-field__hint">{PASSWORD_HINT}.</span>
                 </div>
                 <div className="staff-field">
                   <label className="staff-field__label" htmlFor="staff-reset-confirm">

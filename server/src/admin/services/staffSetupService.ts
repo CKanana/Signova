@@ -32,6 +32,10 @@ async function consumeSetupToken(tokenHash: string) {
 }
 
 export async function acceptStaffSetup(input: AcceptStaffSetupInput): Promise<AcceptStaffSetupResult> {
+  // Validate the password before consuming the single-use link, so a weak
+  // password does not burn it and leave the user with "invalid or expired".
+  assertPasswordPolicy(input.password);
+
   const tokenHash = hashToken(input.token);
 
   const token = await consumeSetupToken(tokenHash);
@@ -55,8 +59,6 @@ export async function acceptStaffSetup(input: AcceptStaffSetupInput): Promise<Ac
     await recordAudit({ action: "STAFF_SETUP_BAD_USER", target: token.user.toString() });
     throw new BadRequestError("This setup link is invalid or has expired.");
   }
-
-  assertPasswordPolicy(input.password);
 
   const secret = generateTotpSecret();
   const challengeToken = signChallengeToken(user._id.toString(), "mfa_enroll");

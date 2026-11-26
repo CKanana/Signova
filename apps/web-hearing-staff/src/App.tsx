@@ -258,18 +258,21 @@ export default function App() {
 
 function Root() {
   const { isAuthenticated, isLoading } = useStaffAuth();
-  const [setupToken, setSetupToken] = useState<string | null>(null);
+  // Decide the screen from the URL *before* the first render. Only /invite is
+  // staff setup; /reset-password tokens belong to the login screen's reset
+  // flow. Deciding in an effect let LoginScreen mount first and claim an
+  // invitation token as a password-reset token (-> 401 on submit).
+  const [setupToken, setSetupToken] = useState<string | null>(() =>
+    window.location.pathname === "/invite"
+      ? new URLSearchParams(window.location.search).get("token") ?? ""
+      : null,
+  );
 
-  React.useEffect(() => {
-    if (isAuthenticated) return;
-    const params = new URLSearchParams(window.location.search);
-    const token = params.get("token");
-    if (token) {
-      setSetupToken(token);
-    } else if (window.location.pathname === "/invite") {
-      setSetupToken("");
-    }
-  }, [isAuthenticated]);
+  const leaveSetup = React.useCallback(() => {
+    // Drop /invite?token=... so a reload or the login screen never re-reads it.
+    window.history.replaceState(null, "", "/");
+    setSetupToken(null);
+  }, []);
 
   React.useEffect(() => {
     if (!isAuthenticated) {
@@ -286,7 +289,7 @@ function Root() {
   }
 
   if (!isAuthenticated && setupToken !== null) {
-    return <StaffSetup token={setupToken} onCancel={() => setSetupToken(null)} />;
+    return <StaffSetup token={setupToken} onCancel={leaveSetup} />;
   }
 
   if (!isAuthenticated) {

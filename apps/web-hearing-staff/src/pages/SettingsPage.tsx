@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { api } from "../services/api";
+import { PASSWORD_HINT, passwordPolicyError } from "../services/passwordPolicy";
 import { useStaffAuth } from "../context/AuthContext";
 import { useStaffWorkspace } from "../context/StaffWorkspaceContext";
 import { Card, CardHeader } from "../components/ui/Card";
@@ -55,8 +56,9 @@ export function SettingsPage() {
     e.preventDefault();
     setFormError(null);
     setFormSuccess(false);
-    if (newPassword.length < 10) {
-      setFormError("New passwords must be at least 10 characters.");
+    const policyError = passwordPolicyError(newPassword);
+    if (policyError) {
+      setFormError(policyError);
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -214,7 +216,7 @@ export function SettingsPage() {
                   {showNew ? <EyeOffIcon /> : <EyeIcon />}
                 </button>
               </div>
-              <span className="staff-field__hint">At least 10 characters.</span>
+              <span className="staff-field__hint">{PASSWORD_HINT}.</span>
             </div>
             <div className="staff-field">
               <label className="staff-field__label" htmlFor="confirm-password">

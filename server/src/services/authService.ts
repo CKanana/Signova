@@ -706,6 +706,11 @@ export async function requestPasswordReset(email: string, req: Request): Promise
  *    TOTP. Does NOT touch the TOTP secret or enabled status.
  */
 export async function resetPassword(token: string, newPassword: string, req: Request): Promise<void> {
+  // Check the password policy BEFORE claiming the token. Claiming first burned
+  // the single-use link on a weak password, so the user's retry got
+  // "invalid or expired" (401) even though they never reset anything.
+  assertPasswordPolicy(newPassword);
+
   const tokenHash = hashToken(token);
   const now = new Date();
 
@@ -725,8 +730,6 @@ export async function resetPassword(token: string, newPassword: string, req: Req
     // Should not happen (FK), but fail closed and release nothing further.
     throw new UnauthorizedError("This password-reset link is invalid or has expired.", "RESET_TOKEN_INVALID");
   }
-
-  assertPasswordPolicy(newPassword);
 
   user.passwordHash = await hashPassword(newPassword);
   await user.save();

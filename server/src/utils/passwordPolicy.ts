@@ -1,4 +1,5 @@
 /** Shared Signova password policy. */
+import { BadRequestError } from "./errors.js";
 
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_REQUIRE_UPPERCASE = true;
@@ -45,7 +46,9 @@ export function validatePasswordPolicy(password: string): PasswordPolicyResult {
 export function assertPasswordPolicy(password: string): void {
   const result = validatePasswordPolicy(password);
   if (!result.valid) {
-    throw new Error(`Password does not meet policy: ${result.reasons.join(", ")}`);
+    // 400 with the unmet rules, not a plain Error (which surfaced as a generic
+    // 500 "Internal server error" in production).
+    throw new BadRequestError(`Password needs: ${result.reasons.join(", ")}.`);
   }
 }
 
