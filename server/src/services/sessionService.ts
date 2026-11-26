@@ -407,3 +407,64 @@ export async function reconcileStuckTellers(): Promise<number> {
   console.log(`[reconcile] freed ${stuckIds.length} stuck teller(s): ${stuckIds.join(", ")}`);
   return stuckIds.length;
 }
+
+/** A request nobody accepted within this window was abandoned. */
+export const STALE_CONNECTING_MS = 10 * 60 * 1000;
+/** An active session with no activity (messages, status changes) for this
+ * long was abandoned: a closed tab or dropped phone never sent "end". */
+export const STALE_ACTIVE_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Close sessions abandoned without a proper end, then free their tellers.
+ *
+ * Sessions only ended on an explicit end/reject, so a closed browser tab or a
+ * dropped connection left them CONNECTING/ACTIVE forever. The teller then
+ * looked busy for good: admins could not reassign the counter ("This teller
+ * has an active session") and the history showed phantom live sessions.
+ *
+ * - CONNECTING older than STALE_CONNECTING_MS → CANCELLED (TIMEOUT).
+ * - ACTIVE untouched for STALE_ACTIVE_MS → ENDED (TIMEOUT) via
+ *   updateSessionStatus, so logs are finalised the normal way.
+ *
+ * Pass `tellerId` to sweep only one teller (used before an assignment).
+ */
+export async function expireStaleSessions(tellerId?: ObjectIdLike): Promise<number> {
+  const now = Date.now();
+  const scope: Record<string, unknown> = tellerId ? { teller: tellerId } : {};
+
+  const cancelled = await Session.updateMany(
+    {
+      ...scope,
+      status: "CONNECTING",
+      createdAt: { $lt: new Date(now - STALE_CONNECTING_MS) },
+    },
+    { $set: { status: "CANCELLED", endedAt: new Date(now), endReason: "TIMEOUT" } },
+  );
+
+  const staleActive = await Session.find({
+    ...scope,
+    status: "ACTIVE",
+    updatedAt: { $lt: new Date(now - STALE_ACTIVE_MS) },
+  })
+    .select("_id organization")
+    .lean();
+
+  let ended = 0;
+  for (const s of staleActive) {
+    try {
+      await updateSessionStatus(s.organization as unknown as ObjectIdLike, String(s._id), "ENDED", "TIMEOUT");
+      ended += 1;
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(`[sessions] could not expire session ${String(s._id)}:`, (err as Error).message);
+    }
+  }
+
+  const total = cancelled.modifiedCount + ended;
+  if (total > 0) {
+    // eslint-disable-next-line no-console
+    console.log(`[sessions] expired ${cancelled.modifiedCount} abandoned request(s) and ${ended} idle session(s)`);
+    await reconcileStuckTellers();
+  }
+  return total;
+}

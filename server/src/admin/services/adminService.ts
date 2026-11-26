@@ -7,6 +7,7 @@ import { NotFoundError, BadRequestError, ConflictError, ForbiddenError } from ".
 import type { Types } from "mongoose";
 import type { Role, TellerStatus, AdminUserSummary } from "../../../../shared/types/translation.js";
 import { createInvitation } from "../services/invitationService.js";
+import { expireStaleSessions } from "../../services/sessionService.js";
 
 /** Admin API teller shape. The portal addresses counters by `id`. */
 export interface AdminTeller {
@@ -482,6 +483,9 @@ export async function assignStaffToTeller(
   if (!isValidObjectId(tellerId)) throw new NotFoundError("Teller not found");
   const teller = await Teller.findOne({ _id: tellerId, organization: orgId });
   if (!teller) throw new NotFoundError("Teller not found");
+
+  // Abandoned sessions (never ended) must not block reassignment forever.
+  await expireStaleSessions(teller._id);
 
   const session = await Session.findOne({
     organization: orgId,

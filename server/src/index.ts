@@ -7,7 +7,7 @@ import { requestLogger } from "./middleware/requestLogger.js";
 import { apiLimiter } from "./middleware/rateLimit.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { initRealtime } from "./realtime/gateway.js";
-import { reconcileStuckTellers } from "./services/sessionService.js";
+import { reconcileStuckTellers, expireStaleSessions } from "./services/sessionService.js";
 import { startCircuitBreaker, pruneOldVideos, requeuePendingAnimations } from "./services/messageService.js";
 
 import authRoutes from "./routes/auth.js";
@@ -64,6 +64,16 @@ async function main() {
     console.log(`[server] environment: ${config.env}`);
     // Repair any tellers left BUSY from a previous crash / unclean shutdown.
     void reconcileStuckTellers();
+    // Close sessions abandoned without an "end" (closed tab, dropped
+    // connection) so counters do not stay busy forever.
+    const sweepSessions = async () => {
+      try { await expireStaleSessions(); } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error("[sessions] stale-session sweep failed:", (err as Error).message);
+      }
+    };
+    void sweepSessions();
+    setInterval(sweepSessions, 5 * 60 * 1000).unref();
 
     // Animation service: open the circuit if the SignBridge service is down at
     // boot, and poll for recovery. Recover any generation jobs that were lost
