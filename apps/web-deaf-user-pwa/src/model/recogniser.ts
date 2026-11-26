@@ -182,6 +182,31 @@ export function destroyRecognizer(): void {
 // Model metadata (from bundled JSON assets)
 // ---------------------------------------------------------------------------
 
+/**
+ * Fetch a small JSON asset with a couple of retries. A browser network switch
+ * (`ERR_NETWORK_CHANGED`) or a brief offline moment otherwise leaves the
+ * label map permanently missing for the rest of the session.
+ */
+async function fetchJsonWithRetry(url: string): Promise<unknown | null> {
+  const attempts = 3;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) return await res.json();
+      // Missing asset: do not hammer a 404.
+      if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+        return null;
+      }
+    } catch {
+      // Transient network change / offline; retry below.
+    }
+    if (attempt < attempts) {
+      await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
+    }
+  }
+  return null;
+}
+
 export async function loadModelMetadata(): Promise<ModelMetadata> {
   const metadata: ModelMetadata = {
     numClasses: MODEL_NUM_CLASSES,
@@ -191,59 +216,54 @@ export async function loadModelMetadata(): Promise<ModelMetadata> {
     outputSoftmaxApplied: true,
   };
 
-  try {
-    const res = await fetch(LABELS_ASSET);
-    if (res.ok) {
-      const raw = await res.json();
-      if (Array.isArray(raw) && raw.length > 0) {
-        const labels = raw.map((l: unknown) => String(l));
-        metadata.labels = labels;
-        metadata.labelCount = raw.length;
-        let realLabelCount = 0;
-        let placeholderLabelCount = 0;
-        for (const label of labels) {
-          if (isPlaceholderLabel(label)) {
-            placeholderLabelCount++;
-          } else {
-            realLabelCount++;
-          }
-        }
-        metadata.realLabelCount = realLabelCount;
-        metadata.placeholderLabelCount = placeholderLabelCount;
-        // The map is authoritative only when it contains no placeholder entries.
-        metadata.labelMapAuthoritative = placeholderLabelCount === 0;
-        if (raw.length !== MODEL_NUM_CLASSES) {
-          console.warn(
-            `[recogniser] labels.json has ${raw.length} entries but model expects ${MODEL_NUM_CLASSES}.`,
-          );
-        }
-        if (!metadata.labelMapAuthoritative) {
-          console.warn(
-            `[recogniser] labels.json has ${placeholderLabelCount} placeholder entry/entries out of ${raw.length}; ` +
-              `only ${realLabelCount} entries are real class names. Placeholder predictions are reported as "unknown".`,
-          );
-        }
+  const raw = await fetchJsonWithRetry(LABELS_ASSET);
+  if (Array.isArray(raw) && raw.length > 0) {
+    const labels = raw.map((l: unknown) => String(l));
+    metadata.labels = labels;
+    metadata.labelCount = raw.length;
+    let realLabelCount = 0;
+    let placeholderLabelCount = 0;
+    for (const label of labels) {
+      if (isPlaceholderLabel(label)) {
+        placeholderLabelCount++;
+      } else {
+        realLabelCount++;
       }
     }
-  } catch {
+    metadata.realLabelCount = realLabelCount;
+    metadata.placeholderLabelCount = placeholderLabelCount;
+    // The map is authoritative only when it contains no placeholder entries.
+    metadata.labelMapAuthoritative = placeholderLabelCount === 0;
+    if (raw.length !== MODEL_NUM_CLASSES) {
+      console.warn(
+        `[recogniser] labels.json has ${raw.length} entries but model expects ${MODEL_NUM_CLASSES}.`,
+      );
+    }
+    if (!metadata.labelMapAuthoritative) {
+      console.warn(
+        `[recogniser] labels.json has ${placeholderLabelCount} placeholder entry/entries out of ${raw.length}; ` +
+          `only ${realLabelCount} entries are real class names. Placeholder predictions are reported as "unknown".`,
+      );
+    }
+  } else {
     console.warn("[recogniser] labels.json not found — class names will show as 'class N'.");
   }
 
-  try {
-    const res = await fetch(MODEL_INFO_ASSET);
-    if (res.ok) {
-      const info = await res.json();
-      if (typeof info.numClasses === "number" && info.numClasses > 0) {
-        metadata.numClasses = info.numClasses;
-      }
-      if (Array.isArray(info.inputShape)) metadata.inputShape = info.inputShape;
-      if (typeof info.outputName === "string") metadata.outputName = info.outputName;
-      if (typeof info.outputSoftmaxApplied === "boolean") {
-        metadata.outputSoftmaxApplied = info.outputSoftmaxApplied;
-      }
+  const info = (await fetchJsonWithRetry(MODEL_INFO_ASSET)) as {
+    numClasses?: unknown;
+    inputShape?: unknown;
+    outputName?: unknown;
+    outputSoftmaxApplied?: unknown;
+  } | null;
+  if (info) {
+    if (typeof info.numClasses === "number" && info.numClasses > 0) {
+      metadata.numClasses = info.numClasses;
     }
-  } catch {
-    // model_info.json is optional — use defaults.
+    if (Array.isArray(info.inputShape)) metadata.inputShape = info.inputShape;
+    if (typeof info.outputName === "string") metadata.outputName = info.outputName;
+    if (typeof info.outputSoftmaxApplied === "boolean") {
+      metadata.outputSoftmaxApplied = info.outputSoftmaxApplied;
+    }
   }
 
   return metadata;

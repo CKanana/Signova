@@ -200,6 +200,7 @@ async function requestPose(
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.signbridgeTimeoutMs);
+  const startedAt = Date.now();
 
   try {
     const headers: Record<string, string> = { "content-type": "application/json" };
@@ -297,6 +298,10 @@ async function requestPose(
     );
   } finally {
     clearTimeout(timer);
+    // Render logs: separates network/engine latency from our retry backoff.
+    console.info(
+      `[pose] SignBridge call #${callNumber} for message ${messageId} took ${Date.now() - startedAt}ms`,
+    );
   }
 }
 

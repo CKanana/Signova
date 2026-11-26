@@ -57,7 +57,10 @@ function remember(cacheKey: string, pose: SignPoseSequence): void {
 function isTemporaryFailure(err: unknown): err is ApiError {
   return (
     err instanceof ApiError &&
-    (err.status === 429 || err.status === 503 || err.status === 504)
+    (err.status === 0 ||
+      err.status === 429 ||
+      err.status === 503 ||
+      err.status === 504)
   );
 }
 
