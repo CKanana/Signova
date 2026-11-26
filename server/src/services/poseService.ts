@@ -144,8 +144,12 @@ function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
 }
 
 function backoffMs(attempt: number, retryAfterMs?: number): number {
-  const base =
-    retryAfterMs ?? BASE_BACKOFF_MS * 2 ** Math.max(0, attempt - 1);
+  // Take the longer of the server hint and our own exponential backoff: a
+  // short Retry-After repeated every second keeps a windowed limiter tripped.
+  const base = Math.max(
+    retryAfterMs ?? 0,
+    BASE_BACKOFF_MS * 2 ** Math.max(0, attempt - 1),
+  );
   const jitter = Math.floor(Math.random() * Math.min(500, base * 0.2));
   return clampWait(base + jitter);
 }
@@ -260,11 +264,10 @@ async function requestPose(
       }
 
       if (res.status === 429) {
-        const effectiveRetryMs = Math.max(
+        // Escalates on consecutive 429s; never trusts a short hint verbatim.
+        const effectiveRetryMs = noteSignBridgeRateLimit(
           retryAfterMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS,
-          250,
         );
-        noteSignBridgeRateLimit(effectiveRetryMs);
         const seconds = Math.max(1, Math.ceil(effectiveRetryMs / 1000));
         throw new PoseServiceError(
           429,

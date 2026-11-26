@@ -404,7 +404,7 @@ async function runAnimationJob(item: QueueItem): Promise<void> {
           rateLimited = true;
           retryAfterMs = parseRetryAfter(res.headers.get("retry-after"));
           // Make the pose route back off too: same host, same limiter.
-          noteSignBridgeRateLimit(retryAfterMs ?? INITIAL_BACKOFF_MS);
+          retryAfterMs = noteSignBridgeRateLimit(retryAfterMs);
         }
       } else if (res.headers.get("content-type")?.includes("video/mp4")) {
         arrayBuffer = await res.arrayBuffer();
